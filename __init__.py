@@ -1,0 +1,37 @@
+"""Brender — Simple yet customizable ultra-photorealistic studio extension for Blender 4.2 - 5.3+."""
+
+from __future__ import annotations
+
+import bpy
+from bpy.props import PointerProperty
+
+from .ui import operators, panels, properties
+
+bl_info = {
+    "name": "bRender — Photoreal Camera & LookDev Studio",
+    "author": "tomohir0m",
+    "version": (0, 3, 0),
+    "blender": (4, 2, 0),
+    "location": "View3D > Sidebar (N) > bRender",
+    "description": "Ultra-photorealistic real-camera profiles, live optics, 4-layer handheld shake, AF/AE & lighting spaces",
+    "category": "Render",
+}
+
+_ALL_CLASSES = (
+    properties.BrenderSceneProperties,
+    *operators.CLASSES,
+    *panels.CLASSES,
+)
+
+
+def register() -> None:
+    for cls in _ALL_CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.brender = PointerProperty(type=properties.BrenderSceneProperties)
+
+
+def unregister() -> None:
+    if hasattr(bpy.types.Scene, "brender"):
+        del bpy.types.Scene.brender
+    for cls in reversed(_ALL_CLASSES):
+        bpy.utils.unregister_class(cls)

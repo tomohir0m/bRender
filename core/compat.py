@@ -1,0 +1,227 @@
+"""Blender 4.2 LTS - 5.3.0+ compatibility utilities for Brender.
+
+Encapsulates version differences cleanly:
+- Blender 5.0+ `scene.compositing_node_group` vs 4.x `scene.node_tree`
+- Socket-based vs property-based Compositor nodes (Glare, Lensdist, Blur)
+- Blender 4.4+ / 5.x Slotted Actions (`channelbag.fcurves`) vs legacy `action.fcurves`
+- Safe enum checks (`AgX`, `Nishita`, `ShaderNodeMix`)
+"""
+
+from __future__ import annotations
+
+import bpy
+
+
+def blender_version() -> tuple[int, int, int]:
+    return tuple(bpy.app.version[:3])
+
+
+def has_enum_item(rna_obj, prop_name: str, identifier: str) -> bool:
+    try:
+        prop = rna_obj.bl_rna.properties.get(prop_name)
+        if prop is None or prop.type != "ENUM":
+            return False
+        return any(item.identifier == identifier for item in prop.enum_items)
+    except Exception:
+        return False
+
+
+def safe_set_enum(rna_obj, prop_name: str, candidates: list[str]) -> str | None:
+    """Safely assign the first valid enum identifier (supports dynamic enums like 'CYCLES')."""
+    for cid in candidates:
+        try:
+            setattr(rna_obj, prop_name, cid)
+            if getattr(rna_obj, prop_name, None) == cid:
+                return cid
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return None
+
+
+def safe_set_param(node, prop_name: str | None, socket_names: list[str] | None, value) -> bool:
+    """Set a value on either an input socket (Blender 4.4+/5.x) or node attribute (4.x)."""
+    if socket_names:
+        for sname in socket_names:
+            sock = node.inputs.get(sname)
+            if sock is not None and hasattr(sock, "default_value"):
+                try:
+                    dv = sock.default_value
+                    if hasattr(dv, "__len__") and not isinstance(value, (str, bytes)):
+                        n = len(dv)
+                        if isinstance(value, (int, float)):
+                            sock.default_value = tuple([float(value)] * n)
+                        else:
+                            vals = list(value)
+                            if len(vals) < n:
+                                vals.extend([1.0] * (n - len(vals)))
+                            sock.default_value = tuple(vals[:n])
+                    else:
+                        sock.default_value = value
+                    return True
+                except Exception:
+                    pass
+    if prop_name and hasattr(node, prop_name):
+        try:
+            cur = getattr(node, prop_name)
+            if hasattr(cur, "__len__") and not isinstance(value, (str, bytes)):
+                n = len(cur)
+                vals = list(value)
+                if len(vals) < n:
+                    vals.extend([1.0] * (n - len(vals)))
+                setattr(node, prop_name, tuple(vals[:n]))
+            else:
+                setattr(node, prop_name, value)
+            return True
+        except Exception:
+            pass
+    return False
+
+
+def get_or_create_compositor_tree(scene: bpy.types.Scene):
+    """Return `(node_tree, is_v5_group)` across Blender 4.2-4.5 and 5.0-5.3+."""
+    if hasattr(scene, "compositing_node_group"):
+        tree = scene.compositing_node_group
+        if tree is None:
+            tree = bpy.data.node_groups.new(
+                name=f"Brender_Comp_{scene.name}",
+                type="CompositorNodeTree",
+            )
+            scene.compositing_node_group = tree
+        # Ensure Image output exists on the CompositorNodeTree interface in Blender 5.x
+        try:
+            has_img_out = any(
+                item.in_out == "OUTPUT" and item.socket_type == "NodeSocketColor"
+                for item in tree.interface.items_tree
+                if getattr(item, "item_type", "") == "SOCKET"
+            )
+            if not has_img_out:
+                tree.interface.new_socket(
+                    name="Image",
+                    in_out="OUTPUT",
+                    socket_type="NodeSocketColor",
+                )
+        except Exception:
+            pass
+        return tree, True
+
+    # Blender 4.2 - 4.5 path
+    if hasattr(scene, "use_nodes") and not scene.use_nodes:
+        scene.use_nodes = True
+    return scene.node_tree, False
+
+
+def ensure_compositor_io_nodes(tree, is_v5_group: bool):
+    """Find or create Render Layers input and Composite/GroupOutput node."""
+    rl = next((n for n in tree.nodes if n.type == "R_LAYERS"), None)
+    if rl is None:
+        rl = tree.nodes.new("CompositorNodeRLayers")
+        rl.location = (-600, 0)
+
+    if is_v5_group:
+        out_node = next((n for n in tree.nodes if n.type == "GROUP_OUTPUT"), None)
+        if out_node is None:
+            out_node = tree.nodes.new("NodeGroupOutput")
+            out_node.location = (600, 0)
+    else:
+        out_node = next((n for n in tree.nodes if n.type == "COMPOSITE"), None)
+        if out_node is None:
+            out_node = tree.nodes.new("CompositorNodeComposite")
+            out_node.location = (600, 0)
+    return rl, out_node
+
+
+def enable_viewport_compositor(context, mode: str = "ALWAYS") -> None:
+    """Enable real-time Viewport Compositor in all 3D views of the current screen."""
+    try:
+        wm = context.window_manager
+        for win in wm.windows:
+            for area in win.screen.areas:
+                if area.type == "VIEW_3D":
+                    for space in area.spaces:
+                        if space.type == "VIEW_3D" and hasattr(space.shading, "use_compositor"):
+                            safe_set_enum(space.shading, "use_compositor", [mode, "CAMERA", "ALWAYS"])
+    except Exception:
+        pass
+
+
+def create_color_mix_node(tree, blend_type: str = "MIX", clamp: bool = True):
+    """Create a Color Mix node cleanly across Blender 4.2-4.5 and 5.0-5.3+ with zero console errors.
+
+    Returns `(node, fac_socket, color_a_socket, color_b_socket, result_socket)`.
+    """
+    use_legacy_comp_mix = (
+        getattr(tree, "bl_idname", "") == "CompositorNodeTree"
+        and blender_version() < (5, 0, 0)
+    )
+    if not use_legacy_comp_mix:
+        try:
+            node = tree.nodes.new("ShaderNodeMix")
+            node.data_type = "RGBA"
+            safe_set_enum(node, "blend_type", [blend_type, "MIX"])
+            if hasattr(node, "clamp_factor"):
+                node.clamp_factor = True
+            if hasattr(node, "clamp_result"):
+                node.clamp_result = clamp
+            fac = node.inputs[0]
+            rgba_ins = [s for s in node.inputs if s.type == "RGBA"]
+            rgba_outs = [s for s in node.outputs if s.type == "RGBA"]
+            return node, fac, rgba_ins[0], rgba_ins[1], rgba_outs[0]
+        except Exception:
+            pass
+
+    node = tree.nodes.new("CompositorNodeMixRGB")
+    safe_set_enum(node, "blend_type", [blend_type, "MIX"])
+    node.use_clamp = clamp
+    return node, node.inputs[0], node.inputs[1], node.inputs[2], node.outputs[0]
+
+
+def ensure_fcurves(id_block, action_name: str):
+    """Return `(action, fcurves_collection)` safely across Blender 4.2-4.3 and 4.4+/5.x Slotted Actions."""
+    anim = id_block.animation_data
+    if anim is None:
+        anim = id_block.animation_data_create()
+
+    action = anim.action
+    if action is None:
+        action = bpy.data.actions.new(name=action_name)
+        anim.action = action
+
+    # Blender 4.4+ / 5.x Slotted Action API
+    if hasattr(action, "layers"):
+        try:
+            from bpy_extras import anim_utils
+
+            slot = anim.action_slot
+            if slot is None:
+                # Reuse matching slot or create a new one for this ID type
+                id_type = id_block.id_type
+                slot = next(
+                    (s for s in action.slots if s.target_id_type == id_type),
+                    None,
+                )
+                if slot is None:
+                    slot = action.slots.new(id_type=id_type, name=id_block.name)
+                anim.action_slot = slot
+            cbag = anim_utils.action_ensure_channelbag_for_slot(action, slot)
+            return action, cbag.fcurves
+        except Exception:
+            pass
+
+    # Legacy Blender 4.2 - 4.3 API
+    return action, action.fcurves
+
+
+def ensure_fcurve(fcurves, data_path: str, index: int = 0):
+    fc = fcurves.find(data_path, index=index)
+    if fc is None:
+        fc = fcurves.new(data_path=data_path, index=index)
+    return fc
+
+
+def get_or_create_collection(scene: bpy.types.Scene, name: str) -> bpy.types.Collection:
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+    if col.name not in scene.collection.children:
+        scene.collection.children.link(col)
+    return col

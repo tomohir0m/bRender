@@ -1,0 +1,20 @@
+schema_version = "1.0.0"
+
+id = "brender"
+version = "0.3.0"
+name = "bRender — Photoreal Camera & LookDev Studio"
+tagline = "Simple yet customizable ultra-photorealistic camera, optics, lighting & motion studio for Blender"
+maintainer = "tomohir0m"
+type = "add-on"
+
+website = "https://github.com/tomohir0m/bRender"
+tags = ["Render", "Camera", "Lighting", "Compositing", "Animation"]
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+[permissions]
+files = "Save/load custom bRender JSON presets and render output files"
