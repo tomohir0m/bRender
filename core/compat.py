@@ -211,6 +211,44 @@ def ensure_fcurves(id_block, action_name: str):
     return action, action.fcurves
 
 
+def find_fcurves(id_block):
+    """Return the existing F-Curve collection of `id_block` (or None) without creating anything."""
+    anim = getattr(id_block, "animation_data", None)
+    if anim is None or anim.action is None:
+        return None
+    action = anim.action
+    if hasattr(action, "layers"):
+        slot = getattr(anim, "action_slot", None)
+        if slot is None:
+            return None
+        try:
+            from bpy_extras import anim_utils
+
+            cbag = anim_utils.action_get_channelbag_for_slot(action, slot)
+            return cbag.fcurves if cbag is not None else None
+        except Exception:
+            pass
+    return getattr(action, "fcurves", None)
+
+
+def find_fcurve(id_block, data_path: str, index: int = 0):
+    fcurves = find_fcurves(id_block)
+    if fcurves is None:
+        return None
+    return fcurves.find(data_path, index=index)
+
+
+def remove_fcurve(id_block, data_path: str, index: int = 0) -> bool:
+    fcurves = find_fcurves(id_block)
+    if fcurves is None:
+        return False
+    fc = fcurves.find(data_path, index=index)
+    if fc is None:
+        return False
+    fcurves.remove(fc)
+    return True
+
+
 def ensure_fcurve(fcurves, data_path: str, index: int = 0):
     fc = fcurves.find(data_path, index=index)
     if fc is None:
@@ -225,3 +263,16 @@ def get_or_create_collection(scene: bpy.types.Scene, name: str) -> bpy.types.Col
     if col.name not in scene.collection.children:
         scene.collection.children.link(col)
     return col
+
+
+def set_mask_shape(node, center: tuple[float, float] | None = None, size: tuple[float, float] | None = None) -> None:
+    """Set Box/Ellipse mask position & size across 4.x (`x`/`mask_width`) and 5.x (socket-based) APIs."""
+    if center is not None:
+        if not safe_set_param(node, None, ["Position"], center):
+            safe_set_param(node, "x", ["X"], center[0])
+            safe_set_param(node, "y", ["Y"], center[1])
+    if size is not None:
+        if not safe_set_param(node, None, ["Size"], size):
+            # NOTE: `node.width` is the node's UI width, never the mask width
+            safe_set_param(node, "mask_width", ["Width"], size[0])
+            safe_set_param(node, "mask_height", ["Height"], size[1])

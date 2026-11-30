@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 import bpy
 from mathutils import Vector
@@ -11,6 +12,9 @@ from . import compat
 from .presets import SPACE_PRESETS
 
 RIG_COLLECTION_NAME = "Brender_Space_Rig"
+HDRI_ENV_NODE = "BR_HDRI_Env"
+HDRI_MAPPING_NODE = "BR_HDRI_Mapping"
+AE_BASE_KEY = "brender_ae_base"
 FOG_VOLUME_NAME = "Brender_Fog_Volume"
 CYCLORAMA_NAME = "Brender_Studio_Cyclorama"
 
@@ -614,10 +618,46 @@ def _create_window_gobo_rig(
     gobo.data.materials.append(gmat)
 
 
-def build_space_rig(scene: bpy.types.Scene, props) -> str:
+def _setup_hdri_world(scene: bpy.types.Scene, props) -> None:
+    """Real HDRI environment lighting with live rotation & strength."""
+    path = bpy.path.abspath(getattr(props, "hdri_path", "") or "")
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    nt, bg, _ = _ensure_world_nodes(scene)
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    tc.location = (-700, 0)
+    mapping = nt.nodes.new("ShaderNodeMapping")
+    mapping.name = HDRI_MAPPING_NODE
+    mapping.location = (-500, 0)
+    env = nt.nodes.new("ShaderNodeTexEnvironment")
+    env.name = HDRI_ENV_NODE
+    env.location = (-250, 0)
+    env.image = bpy.data.images.load(path, check_existing=True)
+    nt.links.new(tc.outputs["Generated"], mapping.inputs["Vector"])
+    nt.links.new(mapping.outputs["Vector"], env.inputs["Vector"])
+    nt.links.new(env.outputs["Color"], bg.inputs["Color"])
+    _apply_hdri_live(nt, bg, props)
+
+
+def _apply_hdri_live(nt, bg, props) -> None:
+    mapping = nt.nodes.get(HDRI_MAPPING_NODE)
+    if mapping is not None:
+        rot = mapping.inputs.get("Rotation")
+        if rot is not None:
+            rot.default_value = (0.0, 0.0, math.radians(float(getattr(props, "hdri_rotation", 0.0))))
+    if bg is not None:
+        bg.inputs["Strength"].default_value = max(0.0, float(getattr(props, "hdri_strength", 1.0)))
+
+
+def build_space_rig(scene: bpy.types.Scene, props, is_ja: bool = True) -> str:
     """Build the selected physical lighting & atmosphere space preset."""
     preset_id = getattr(props, "space_preset", "STUDIO_CLEAN")
     sp = SPACE_PRESETS.get(preset_id, SPACE_PRESETS["STUDIO_CLEAN"])
+
+    if preset_id == "HDRI_ENVIRONMENT":
+        hdri = bpy.path.abspath(getattr(props, "hdri_path", "") or "")
+        if not hdri or not os.path.isfile(hdri):
+            raise FileNotFoundError(hdri)
 
     # Populate UI sliders from preset
     props.exposure_ev = sp.exposure_ev
@@ -633,7 +673,9 @@ def build_space_rig(scene: bpy.types.Scene, props) -> str:
     center, radius, min_z = _measure_user_scene(scene)
     key_rgb = kelvin_to_rgb(sp.color_temp_k)
 
-    if preset_id == "WINDOW_GOBO_SUN":
+    if preset_id == "HDRI_ENVIRONMENT":
+        _setup_hdri_world(scene, props)
+    elif preset_id == "WINDOW_GOBO_SUN":
         # Clean bright daylight room bounce + graduated architectural window + crisp sunbeam + dappled gobo!
         _, bg, _ = _ensure_world_nodes(scene)
         bg.inputs["Color"].default_value = (0.44, 0.47, 0.52, 1.0)  # Clean cool-neutral daylight room bounce
@@ -847,18 +889,38 @@ def build_space_rig(scene: bpy.types.Scene, props) -> str:
             fantasy_noise=True,
         )
 
-    scene.view_settings.exposure = sp.exposure_ev
-    return sp.name_ja
+    set_exposure(scene, sp.exposure_ev)
+    return sp.name_ja if is_ja else sp.name_en
+
+
+def set_exposure(scene: bpy.types.Scene, ev: float) -> None:
+    """Set exposure; if an AE bake exists, shift its whole curve so the slider keeps working."""
+    fc = compat.find_fcurve(scene, "view_settings.exposure", 0)
+    if fc is None:
+        scene.view_settings.exposure = ev
+        return
+    base = float(scene.get(AE_BASE_KEY, ev))
+    delta = ev - base
+    if abs(delta) > 1e-6:
+        for kp in fc.keyframe_points:
+            kp.co.y += delta
+            kp.handle_left.y += delta
+            kp.handle_right.y += delta
+        fc.update()
+    scene[AE_BASE_KEY] = ev
 
 
 def sync_space_live(scene: bpy.types.Scene, props) -> None:
     """Live-update exposure, color temp, key power, sun angle & fog sliders without rebuilding rig."""
-    scene.view_settings.exposure = float(props.exposure_ev)
+    set_exposure(scene, float(props.exposure_ev))
     rgb = kelvin_to_rgb(float(props.color_temp_k))
 
-    # Update Sky node if present
+    # Update Sky / HDRI nodes if present
     if scene.world and scene.world.node_tree:
-        sky = scene.world.node_tree.nodes.get("BR_NishitaSky")
+        wnt = scene.world.node_tree
+        if wnt.nodes.get(HDRI_ENV_NODE) is not None:
+            _apply_hdri_live(wnt, wnt.nodes.get("BR_WorldBG"), props)
+        sky = wnt.nodes.get("BR_NishitaSky")
         if sky is not None:
             if hasattr(sky, "sun_elevation"):
                 sky.sun_elevation = math.radians(float(props.sun_elevation))

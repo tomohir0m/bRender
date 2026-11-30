@@ -9,9 +9,11 @@ clean extension points for:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import traceback
 from typing import Callable
 
 import bpy
+from bpy.app.handlers import persistent
 
 from . import compat
 
@@ -34,26 +36,6 @@ class CyclesPhysicalBackend(RenderBackend):
     def apply(self, scene: bpy.types.Scene, props) -> None:
         compat.safe_set_enum(scene.render, "engine", ["CYCLES"])
         c = scene.cycles
-
-        # Auto-activate GPU rendering (OptiX / CUDA / HIP / ONEAPI / METAL) when available!
-        try:
-            prefs = bpy.context.preferences.addons.get("cycles")
-            if prefs is not None:
-                cprefs = prefs.preferences
-                for dev_type in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
-                    try:
-                        cprefs.compute_device_type = dev_type
-                        cprefs.get_devices()
-                        gpu_devs = [d for d in cprefs.devices if d.type == dev_type]
-                        if gpu_devs:
-                            for d in cprefs.devices:
-                                d.use = d.type == dev_type
-                            c.device = "GPU"
-                            break
-                    except Exception:
-                        continue
-        except Exception:
-            pass
 
         # Quality tier tuning (samples, adaptive noise threshold, physical bounce depths)
         tier = getattr(props, "quality_tier", "PRODUCTION")
@@ -189,9 +171,99 @@ def get_backend(backend_id: str) -> RenderBackend:
     return _BACKENDS.get(backend_id, _BACKENDS[CyclesPhysicalBackend.id])
 
 
+def iter_backends():
+    return _BACKENDS.values()
+
+
 def run_post_hooks(scene: bpy.types.Scene, output_path: str) -> None:
     for hook in _POST_RENDER_HOOKS:
         try:
             hook(scene, output_path)
         except Exception:
-            pass
+            print(f"[bRender] post-render hook {hook!r} failed:")
+            traceback.print_exc()
+
+
+# ---------------------------------------------------------------------------
+# GPU device selection (checked once per session, only right before rendering)
+# ---------------------------------------------------------------------------
+_GPU_STATE = {"checked": False, "available": False}
+_GPU_TYPES = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+
+
+def _detect_gpu() -> bool:
+    try:
+        addon = bpy.context.preferences.addons.get("cycles")
+        if addon is None:
+            return False
+        cprefs = addon.preferences
+        # Respect a device type the user already configured in Preferences
+        if cprefs.compute_device_type != "NONE":
+            cprefs.get_devices()
+            return any(d.use and d.type == cprefs.compute_device_type for d in cprefs.devices)
+        for dev_type in _GPU_TYPES:
+            try:
+                cprefs.compute_device_type = dev_type
+                cprefs.get_devices()
+                gpu_devs = [d for d in cprefs.devices if d.type == dev_type]
+                if gpu_devs:
+                    for d in cprefs.devices:
+                        d.use = d.type == dev_type
+                    return True
+            except Exception:
+                continue
+        cprefs.compute_device_type = "NONE"
+    except Exception:
+        pass
+    return False
+
+
+def ensure_gpu(scene: bpy.types.Scene, enabled: bool = True) -> bool:
+    """Switch Cycles to GPU if one is available. Device detection runs at most once per session."""
+    if not enabled or scene.render.engine != "CYCLES" or not hasattr(scene, "cycles"):
+        return False
+    if not _GPU_STATE["checked"]:
+        _GPU_STATE["available"] = _detect_gpu()
+        _GPU_STATE["checked"] = True
+    if _GPU_STATE["available"]:
+        scene.cycles.device = "GPU"
+    return _GPU_STATE["available"]
+
+
+# ---------------------------------------------------------------------------
+# Post-render hook dispatch (fires only for renders started from bRender)
+# ---------------------------------------------------------------------------
+RENDER_FLAG_KEY = "brender_render_active"
+
+
+def mark_render_started(scene: bpy.types.Scene) -> None:
+    scene[RENDER_FLAG_KEY] = True
+
+
+@persistent
+def _on_render_complete(scene, *_args):
+    if scene is None or not scene.get(RENDER_FLAG_KEY):
+        return
+    scene[RENDER_FLAG_KEY] = False
+    if _POST_RENDER_HOOKS:
+        run_post_hooks(scene, bpy.path.abspath(scene.render.filepath))
+
+
+@persistent
+def _on_render_cancel(scene, *_args):
+    if scene is not None and scene.get(RENDER_FLAG_KEY):
+        scene[RENDER_FLAG_KEY] = False
+
+
+def register_handlers() -> None:
+    if _on_render_complete not in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.append(_on_render_complete)
+    if _on_render_cancel not in bpy.app.handlers.render_cancel:
+        bpy.app.handlers.render_cancel.append(_on_render_cancel)
+
+
+def unregister_handlers() -> None:
+    if _on_render_complete in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.remove(_on_render_complete)
+    if _on_render_cancel in bpy.app.handlers.render_cancel:
+        bpy.app.handlers.render_cancel.remove(_on_render_cancel)

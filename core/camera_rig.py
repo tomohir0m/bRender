@@ -12,6 +12,8 @@ from .presets import CAMERA_PROFILES, HANDHELD_PRESETS
 
 SHAKE_MOD_PREFIX = "BRENDER_SHAKE_"
 AF_TARGET_NAME = "Brender_AF_Target"
+AF_BAKED_TARGET_KEY = "brender_af_target"
+AE_BASE_KEY = "brender_ae_base"
 
 
 def ensure_active_camera(scene: bpy.types.Scene) -> bpy.types.Object:
@@ -243,6 +245,8 @@ def bake_organic_af_pull(scene: bpy.types.Scene, props) -> int:
         return 0
 
     cam.dof.use_dof = True
+    # Remember the target so the bake can be cleared and the hard lock restored later
+    cam[AF_BAKED_TARGET_KEY] = target.name
     # Detach hard lock so we can bake organic focus_distance with servo lag
     cam.dof.focus_object = None
     base_lens = float(props.focal_length)
@@ -347,5 +351,46 @@ def bake_auto_exposure_lag(scene: bpy.types.Scene, props) -> int:
         keyed += 1
 
     fc_ev.update()
+    scene[AE_BASE_KEY] = base_ev
     scene.frame_set(orig_frame)
     return keyed
+
+
+def clear_af_bake(scene: bpy.types.Scene, props) -> bool:
+    """Remove baked AF keys and re-attach the AF target (hard focus lock)."""
+    cam_obj = scene.camera
+    if cam_obj is None or cam_obj.type != "CAMERA":
+        return False
+    cam = cam_obj.data
+    removed = compat.remove_fcurve(cam, "dof.focus_distance", 0)
+    removed = compat.remove_fcurve(cam, "lens", 0) or removed
+    cam.lens = float(props.focal_length)
+    tname = cam.get(AF_BAKED_TARGET_KEY)
+    target = bpy.data.objects.get(tname) if tname else None
+    if target is None:
+        target = bpy.data.objects.get(AF_TARGET_NAME)
+    if target is not None:
+        cam.dof.focus_object = target
+    if AF_BAKED_TARGET_KEY in cam:
+        del cam[AF_BAKED_TARGET_KEY]
+    return removed
+
+
+def clear_ae_bake(scene: bpy.types.Scene, props) -> bool:
+    """Remove baked AE keys and restore the exposure slider value."""
+    removed = compat.remove_fcurve(scene, "view_settings.exposure", 0)
+    scene.view_settings.exposure = float(props.exposure_ev)
+    if AE_BASE_KEY in scene:
+        del scene[AE_BASE_KEY]
+    return removed
+
+
+def has_af_bake(scene: bpy.types.Scene) -> bool:
+    cam_obj = scene.camera
+    if cam_obj is None or cam_obj.type != "CAMERA":
+        return False
+    return compat.find_fcurve(cam_obj.data, "dof.focus_distance", 0) is not None
+
+
+def has_ae_bake(scene: bpy.types.Scene) -> bool:
+    return compat.find_fcurve(scene, "view_settings.exposure", 0) is not None

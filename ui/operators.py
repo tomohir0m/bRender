@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import bpy
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ExportHelper, ImportHelper
@@ -16,6 +18,7 @@ from ..core import (
     space_lighting,
     surface_realizer,
 )
+from ..core.i18n import msg
 
 
 class BRENDER_OT_apply_camera_profile(bpy.types.Operator):
@@ -46,7 +49,7 @@ class BRENDER_OT_focus_active(bpy.types.Operator):
 
     def execute(self, context):
         dist = camera_rig.focus_active_object(context.scene, context.active_object)
-        self.report({"INFO"}, f"ピント距離: {dist:.2f} m" if i18n.is_ja(context) else f"Focus: {dist:.2f} m")
+        self.report({"INFO"}, msg(context, f"ピント距離: {dist:.2f} m", f"Focus: {dist:.2f} m"))
         return {"FINISHED"}
 
 
@@ -57,10 +60,7 @@ class BRENDER_OT_create_af_target(bpy.types.Operator):
 
     def execute(self, context):
         tgt = camera_rig.create_af_target(context.scene, context.active_object)
-        self.report(
-            {"INFO"},
-            f"AF ターゲットを作成しました: {tgt.name}" if i18n.is_ja(context) else f"Created AF Target: {tgt.name}",
-        )
+        self.report({"INFO"}, msg(context, f"AF ターゲットを作成しました: {tgt.name}", f"Created AF Target: {tgt.name}"))
         return {"FINISHED"}
 
 
@@ -72,14 +72,21 @@ class BRENDER_OT_build_space_rig(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         props = scene.brender
-        name = space_lighting.build_space_rig(scene, props)
+        try:
+            name = space_lighting.build_space_rig(scene, props, is_ja=i18n.is_ja(context))
+        except FileNotFoundError:
+            self.report(
+                {"ERROR"},
+                msg(context, "HDRI ファイル (.hdr / .exr) を指定してください", "Choose an HDRI file (.hdr / .exr) first"),
+            )
+            return {"CANCELLED"}
         backend = render_backend.get_backend(props.render_backend_id)
         backend.apply(scene, props)
         sp = presets.SPACE_PRESETS.get(props.space_preset)
         if sp is not None:
             props.opt_mist = max(props.opt_mist, sp.mist_boost)
         optics_compositor.sync_optics_from_props(scene, props, context=context)
-        self.report({"INFO"}, f"空間リグを構築しました: {name}" if i18n.is_ja(context) else f"Built Space Rig: {props.space_preset}")
+        self.report({"INFO"}, msg(context, f"空間リグを構築しました: {name}", f"Built Space Rig: {name}"))
         return {"FINISHED"}
 
 
@@ -90,7 +97,7 @@ class BRENDER_OT_clear_space_rig(bpy.types.Operator):
 
     def execute(self, context):
         n = space_lighting.clear_space_rig(context.scene)
-        self.report({"INFO"}, f"{n} 個のリグオブジェクトを削除しました" if i18n.is_ja(context) else f"Removed {n} rig objects")
+        self.report({"INFO"}, msg(context, f"{n} 個のリグオブジェクトを削除しました", f"Removed {n} rig objects"))
         return {"FINISHED"}
 
 
@@ -101,8 +108,15 @@ class BRENDER_OT_rebuild_optics(bpy.types.Operator):
 
     def execute(self, context):
         optics_compositor.rebuild_optics_fresh(context.scene, context.scene.brender, context=context)
-        self.report({"INFO"}, "リアルタイム光学チェーンを再構築しました" if i18n.is_ja(context) else "Rebuilt live optical chain")
+        self.report({"INFO"}, msg(context, "リアルタイム光学チェーンを再構築しました", "Rebuilt live optical chain"))
         return {"FINISHED"}
+
+
+def _target_objects(context):
+    objs = list(context.selected_objects)
+    if not objs and context.active_object is not None:
+        objs = [context.active_object]
+    return objs
 
 
 class BRENDER_OT_inject_surface(bpy.types.Operator):
@@ -111,16 +125,13 @@ class BRENDER_OT_inject_surface(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        objs = list(context.selected_objects)
-        if not objs and context.active_object is not None:
-            objs = [context.active_object]
-        n = surface_realizer.inject_micro_imperfections(objs, context.scene.brender)
+        n = surface_realizer.inject_micro_imperfections(_target_objects(context), context.scene.brender)
         if n == 0:
-            self.report({"WARNING"}, "対象メッシュを選択してください" if i18n.is_ja(context) else "Select at least one mesh object")
+            self.report({"WARNING"}, msg(context, "対象メッシュを選択してください", "Select at least one mesh object"))
         else:
             self.report(
                 {"INFO"},
-                f"{n} 個のマテリアルへリアル微細質感を注入しました" if i18n.is_ja(context) else f"Injected realism FX into {n} material(s)",
+                msg(context, f"{n} 個のマテリアルへリアル微細質感を注入しました", f"Injected realism FX into {n} material(s)"),
             )
         return {"FINISHED"}
 
@@ -131,11 +142,8 @@ class BRENDER_OT_remove_surface(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        objs = list(context.selected_objects)
-        if not objs and context.active_object is not None:
-            objs = [context.active_object]
-        n = surface_realizer.remove_micro_imperfections(objs)
-        self.report({"INFO"}, f"{n} 個のマテリアルを元に戻しました" if i18n.is_ja(context) else f"Restored {n} material(s)")
+        n = surface_realizer.remove_micro_imperfections(_target_objects(context))
+        self.report({"INFO"}, msg(context, f"{n} 個のマテリアルを元に戻しました", f"Restored {n} material(s)"))
         return {"FINISHED"}
 
 
@@ -147,12 +155,12 @@ class BRENDER_OT_run_audit(bpy.types.Operator):
         ja = i18n.is_ja(context)
         findings = surface_realizer.run_realism_audit(context.scene, ja=ja)
         if not findings:
-            msg = "問題なし: 実写品質の物理基準を満たしています" if ja else "All good: physical realism checks passed"
-            context.scene.brender.last_audit_summary = msg
-            self.report({"INFO"}, msg)
+            text = msg(context, "問題なし: 実写品質の物理基準を満たしています", "All good: physical realism checks passed")
+            context.scene.brender.last_audit_summary = text
+            self.report({"INFO"}, text)
         else:
             context.scene.brender.last_audit_summary = " | ".join(findings)
-            self.report({"WARNING"}, f"{len(findings)} 件の改善ポイントを検出しました" if ja else f"Found {len(findings)} realism issue(s)")
+            self.report({"WARNING"}, msg(context, f"{len(findings)} 件の改善ポイントを検出しました", f"Found {len(findings)} realism issue(s)"))
         return {"FINISHED"}
 
 
@@ -168,8 +176,7 @@ class BRENDER_OT_autofix_audit(bpy.types.Operator):
         backend = render_backend.get_backend(props.render_backend_id)
         backend.apply(scene, props)
         optics_compositor.sync_optics_from_props(scene, props, context=context)
-        ja = i18n.is_ja(context)
-        props.last_audit_summary = "自動最適化を適用しました" if ja else "Auto-optimization applied"
+        props.last_audit_summary = msg(context, "自動最適化を適用しました", "Auto-optimization applied")
         self.report({"INFO"}, props.last_audit_summary)
         return {"FINISHED"}
 
@@ -181,10 +188,7 @@ class BRENDER_OT_apply_shake(bpy.types.Operator):
 
     def execute(self, context):
         n = camera_rig.apply_4layer_handheld_shake(context.scene, context.scene.brender)
-        self.report(
-            {"INFO"},
-            f"4層物理手ブレを適用しました ({n} レイヤー)" if i18n.is_ja(context) else f"Applied {n} handheld shake layers",
-        )
+        self.report({"INFO"}, msg(context, f"4層物理手ブレを適用しました ({n} レイヤー)", f"Applied {n} handheld shake layers"))
         return {"FINISHED"}
 
 
@@ -195,7 +199,7 @@ class BRENDER_OT_clear_shake(bpy.types.Operator):
 
     def execute(self, context):
         n = camera_rig.clear_handheld_shake(context.scene.camera)
-        self.report({"INFO"}, f"手ブレモディファイアを解除しました ({n})" if i18n.is_ja(context) else f"Cleared {n} shake modifiers")
+        self.report({"INFO"}, msg(context, f"手ブレモディファイアを解除しました ({n})", f"Cleared {n} shake modifiers"))
         return {"FINISHED"}
 
 
@@ -209,13 +213,27 @@ class BRENDER_OT_bake_af(bpy.types.Operator):
         if n == 0:
             self.report(
                 {"WARNING"},
-                "先に「AF ピントターゲット作成」でターゲットを配置してください" if i18n.is_ja(context) else "Create an AF Target Empty first",
+                msg(context, "先に「AF ピントターゲット作成」でターゲットを配置してください", "Create an AF Target Empty first"),
             )
         else:
             self.report(
                 {"INFO"},
-                f"自然な AF 追従＋フォーカスブリージングを {n} フレーム焼付けました" if i18n.is_ja(context) else f"Baked organic AF across {n} frames",
+                msg(context, f"自然な AF 追従＋フォーカスブリージングを {n} フレーム焼付けました", f"Baked organic AF across {n} frames"),
             )
+        return {"FINISHED"}
+
+
+class BRENDER_OT_clear_af_bake(bpy.types.Operator):
+    bl_idname = "brender.clear_af_bake"
+    bl_label = "Clear AF Bake"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        ok = camera_rig.clear_af_bake(context.scene, context.scene.brender)
+        if ok:
+            self.report({"INFO"}, msg(context, "AF 焼付を解除し、ターゲット追従に戻しました", "Cleared AF bake and re-attached the target"))
+        else:
+            self.report({"INFO"}, msg(context, "AF 焼付はありません", "No AF bake found"))
         return {"FINISHED"}
 
 
@@ -228,9 +246,40 @@ class BRENDER_OT_bake_ae(bpy.types.Operator):
         n = camera_rig.bake_auto_exposure_lag(context.scene, context.scene.brender)
         self.report(
             {"INFO"},
-            f"実機カメラ風 AE 自動露出追従を {n} フレーム焼付けました" if i18n.is_ja(context) else f"Baked Auto-Exposure lag across {n} frames",
+            msg(context, f"実機カメラ風 AE 自動露出追従を {n} フレーム焼付けました", f"Baked Auto-Exposure lag across {n} frames"),
         )
         return {"FINISHED"}
+
+
+class BRENDER_OT_clear_ae_bake(bpy.types.Operator):
+    bl_idname = "brender.clear_ae_bake"
+    bl_label = "Clear AE Bake"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        ok = camera_rig.clear_ae_bake(context.scene, context.scene.brender)
+        if ok:
+            self.report({"INFO"}, msg(context, "AE 焼付を解除しました", "Cleared AE bake"))
+        else:
+            self.report({"INFO"}, msg(context, "AE 焼付はありません", "No AE bake found"))
+        return {"FINISHED"}
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+def prepare_scene_for_render(context, is_video: bool) -> str:
+    scene = context.scene
+    props = scene.brender
+    camera_rig.sync_camera_from_props(scene, props)
+    backend = render_backend.get_backend(props.render_backend_id)
+    backend.apply(scene, props)
+    prefs = i18n.get_prefs(context)
+    render_backend.ensure_gpu(scene, enabled=getattr(prefs, "auto_gpu", True))
+    optics_compositor.sync_optics_from_props(scene, props, context=context)
+    path = output_pipeline.prepare_render(scene, props, is_video=is_video)
+    render_backend.mark_render_started(scene)
+    return path
 
 
 class BRENDER_OT_render_still(bpy.types.Operator):
@@ -238,14 +287,9 @@ class BRENDER_OT_render_still(bpy.types.Operator):
     bl_label = "Render Still Image"
 
     def execute(self, context):
-        scene = context.scene
-        props = scene.brender
-        camera_rig.sync_camera_from_props(scene, props)
-        backend = render_backend.get_backend(props.render_backend_id)
-        backend.apply(scene, props)
-        optics_compositor.sync_optics_from_props(scene, props, context=context)
-        output_pipeline.configure_output_format(scene, props, is_video=False)
-        bpy.ops.render.render("INVOKE_DEFAULT", write_still=False)
+        path = prepare_scene_for_render(context, is_video=False)
+        self.report({"INFO"}, msg(context, f"保存先: {path}", f"Saving to: {path}"))
+        bpy.ops.render.render("INVOKE_DEFAULT", write_still=True)
         return {"FINISHED"}
 
 
@@ -254,17 +298,108 @@ class BRENDER_OT_render_video(bpy.types.Operator):
     bl_label = "Render Video Animation"
 
     def execute(self, context):
-        scene = context.scene
-        props = scene.brender
-        camera_rig.sync_camera_from_props(scene, props)
-        backend = render_backend.get_backend(props.render_backend_id)
-        backend.apply(scene, props)
-        optics_compositor.sync_optics_from_props(scene, props, context=context)
-        output_pipeline.configure_output_format(scene, props, is_video=True)
+        path = prepare_scene_for_render(context, is_video=True)
+        self.report({"INFO"}, msg(context, f"保存先: {path}", f"Saving to: {path}"))
         bpy.ops.render.render("INVOKE_DEFAULT", animation=True)
         return {"FINISHED"}
 
 
+class BRENDER_OT_open_output_dir(bpy.types.Operator):
+    bl_idname = "brender.open_output_dir"
+    bl_label = "Open Output Folder"
+
+    def execute(self, context):
+        directory = output_pipeline.resolve_output_dir(context.scene.brender)
+        os.makedirs(directory, exist_ok=True)
+        bpy.ops.wm.path_open(filepath=directory)
+        return {"FINISHED"}
+
+
+# ---------------------------------------------------------------------------
+# Render queue (several cameras / shots rendered one after another)
+# ---------------------------------------------------------------------------
+class BRENDER_OT_queue_add(bpy.types.Operator):
+    bl_idname = "brender.queue_add"
+    bl_label = "Add Camera to Queue"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = context.scene.brender
+        active = context.active_object
+        cam = active if active is not None and active.type == "CAMERA" else context.scene.camera
+        item = props.queue.add()
+        item.camera = cam
+        props.queue_index = len(props.queue) - 1
+        return {"FINISHED"}
+
+
+class BRENDER_OT_queue_add_all(bpy.types.Operator):
+    bl_idname = "brender.queue_add_all"
+    bl_label = "Add All Cameras to Queue"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = context.scene.brender
+        existing = {it.camera for it in props.queue if it.camera is not None}
+        added = 0
+        for obj in context.scene.objects:
+            if obj.type == "CAMERA" and obj not in existing:
+                props.queue.add().camera = obj
+                added += 1
+        self.report({"INFO"}, msg(context, f"{added} 台のカメラを追加しました", f"Added {added} camera(s)"))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_queue_remove(bpy.types.Operator):
+    bl_idname = "brender.queue_remove"
+    bl_label = "Remove Queue Item"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = context.scene.brender
+        if 0 <= props.queue_index < len(props.queue):
+            props.queue.remove(props.queue_index)
+            props.queue_index = max(0, min(props.queue_index, len(props.queue) - 1))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_queue_render(bpy.types.Operator):
+    bl_idname = "brender.queue_render"
+    bl_label = "Render Queue"
+    bl_description = (
+        "キューのカメラを順番にレンダーします (完了まで Blender は操作できません) / "
+        "Render every queued camera in order (Blender stays busy until done)"
+    )
+
+    def execute(self, context):
+        scene = context.scene
+        props = scene.brender
+        jobs = [it for it in props.queue if it.enabled and it.camera is not None]
+        if not jobs:
+            self.report({"WARNING"}, msg(context, "キューに有効なカメラがありません", "The queue has no enabled cameras"))
+            return {"CANCELLED"}
+        orig_cam = scene.camera
+        done = 0
+        try:
+            for it in jobs:
+                scene.camera = it.camera
+                is_video = it.mode == "VIDEO"
+                path = prepare_scene_for_render(context, is_video=is_video)
+                print(f"[bRender] queue {done + 1}/{len(jobs)}: {it.camera.name} -> {path}")
+                if is_video:
+                    bpy.ops.render.render(animation=True)
+                else:
+                    bpy.ops.render.render(write_still=True)
+                done += 1
+        finally:
+            scene.camera = orig_cam
+        self.report({"INFO"}, msg(context, f"{done} 件のレンダーが完了しました", f"Finished {done} render(s)"))
+        return {"FINISHED"}
+
+
+# ---------------------------------------------------------------------------
+# JSON presets
+# ---------------------------------------------------------------------------
 class BRENDER_OT_save_preset(bpy.types.Operator, ExportHelper):
     bl_idname = "brender.save_preset"
     bl_label = "Save bRender Preset JSON"
@@ -273,7 +408,7 @@ class BRENDER_OT_save_preset(bpy.types.Operator, ExportHelper):
 
     def execute(self, context):
         presets.save_settings_json(context.scene.brender, self.filepath)
-        self.report({"INFO"}, f"プリセットを保存しました: {self.filepath}")
+        self.report({"INFO"}, msg(context, f"プリセットを保存しました: {self.filepath}", f"Saved preset: {self.filepath}"))
         return {"FINISHED"}
 
 
@@ -291,7 +426,7 @@ class BRENDER_OT_load_preset(bpy.types.Operator, ImportHelper):
         space_lighting.sync_space_live(scene, props)
         optics_compositor.sync_optics_from_props(scene, props, context=context)
         output_pipeline.apply_resolution_and_fps(scene, props)
-        self.report({"INFO"}, f"{n} 項目のプリセットを読み込みました")
+        self.report({"INFO"}, msg(context, f"{n} 項目のプリセットを読み込みました", f"Loaded {n} preset value(s)"))
         return {"FINISHED"}
 
 
@@ -309,9 +444,16 @@ CLASSES = (
     BRENDER_OT_apply_shake,
     BRENDER_OT_clear_shake,
     BRENDER_OT_bake_af,
+    BRENDER_OT_clear_af_bake,
     BRENDER_OT_bake_ae,
+    BRENDER_OT_clear_ae_bake,
     BRENDER_OT_render_still,
     BRENDER_OT_render_video,
+    BRENDER_OT_open_output_dir,
+    BRENDER_OT_queue_add,
+    BRENDER_OT_queue_add_all,
+    BRENDER_OT_queue_remove,
+    BRENDER_OT_queue_render,
     BRENDER_OT_save_preset,
     BRENDER_OT_load_preset,
 )

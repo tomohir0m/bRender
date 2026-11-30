@@ -12,9 +12,10 @@ STRINGS: dict[str, tuple[str, str]] = {
     "lang_toggle": ("言語", "Language"),
     "sec_camera": ("1. カメラ & レンズ", "1. Camera & Lens"),
     "sec_space": ("2. 空間 & ライティング", "2. Space & Lighting"),
-    "sec_optics": ("3. 光学リアル & 質感", "3. Optical Realism & Surface"),
-    "sec_motion": ("4. 手ブレ・AF・自動露出", "4. Handheld, AF & Auto-Exposure"),
-    "sec_output": ("5. 解像度 & 出力", "5. Resolution & Output"),
+    "sec_optics": ("3. 光学リアル", "3. Optical Realism"),
+    "sec_motion": ("5. 手ブレ・AF・自動露出", "5. Handheld, AF & Auto-Exposure"),
+    "sec_output": ("6. 解像度 & 出力", "6. Resolution & Output"),
+    "sec_queue": ("7. レンダーキュー", "7. Render Queue"),
     # Camera presets
     "cam_preset": ("実在カメラ", "Camera Profile"),
     "cam_apply": ("カメラ適用", "Apply Camera"),
@@ -38,6 +39,8 @@ STRINGS: dict[str, tuple[str, str]] = {
     "space_sun_rot": ("太陽方位 (°)", "Sun Rotation (°)"),
     "space_fog_density": ("空気フォグ密度", "Atmospheric Haze"),
     "space_fog_aniso": ("光条の強さ (ゴッドレイ)", "God-Ray Anisotropy"),
+    "space_hdri_strength": ("HDRI 明るさ", "HDRI Strength"),
+    "space_hdri_rotation": ("HDRI 回転 (°)", "HDRI Rotation (°)"),
     # Optics
     "opt_enable": ("リアルタイム光学チェーン有効", "Enable Live Optical Chain"),
     "opt_rebuild": ("光学ノード再構築", "Rebuild Optics"),
@@ -51,8 +54,9 @@ STRINGS: dict[str, tuple[str, str]] = {
     "opt_grain": ("センサー粒状感 (暗部強め)", "Sensor Film Grain"),
     "opt_grain_size": ("粒子サイズ", "Grain Size"),
     "opt_contrast": ("シネマコントラスト", "Cinema Contrast"),
+    "opt_compare": ("前後比較", "Before / After"),
     # Surface Realizer & Audit
-    "surf_title": ("質感リアライザー (非破壊)", "Surface Realizer (Non-destructive)"),
+    "surf_title": ("4. 質感リアライザー", "4. Surface Realizer"),
     "surf_apply": ("選択物にリアル不完全性を注入", "Inject Micro-Imperfections"),
     "surf_remove": ("選択物から注入を解除", "Remove Surface Injection"),
     "surf_bevel": ("角の丸み (mm)", "Micro Bevel (mm)"),
@@ -73,6 +77,10 @@ STRINGS: dict[str, tuple[str, str]] = {
     "mot_walk": ("歩行ステップ衝撃", "Walk Step Impulse"),
     "mot_af_bake": ("AF ピント追従＋微細な迷いを焼付", "Bake Organic AF Pull"),
     "mot_ae_bake": ("自動露出 (AE) 追従遅れを焼付", "Bake Auto-Exposure Lag"),
+    "mot_af_bake_short": ("AF 焼付", "Bake AF"),
+    "mot_ae_bake_short": ("AE 自動露出焼付", "Bake AE"),
+    "mot_af_baked": ("AF 焼付済み (× で解除)", "AF baked (× to clear)"),
+    "mot_ae_baked": ("AE 焼付済み (露出スライダーは全体をシフト)", "AE baked (exposure slider shifts the curve)"),
     "mot_ae_strength": ("AE 応答の遅れ・揺らぎ", "AE Lag Strength"),
     "mot_blur_enable": ("物理モーションブラー", "Physical Motion Blur"),
     # Output & Render
@@ -86,6 +94,10 @@ STRINGS: dict[str, tuple[str, str]] = {
     "out_fps": ("フレームレート (fps)", "Frame Rate (fps)"),
     "out_render_img": ("静止画をレンダリング", "Render Still Image"),
     "out_render_vid": ("動画をレンダリング", "Render Video"),
+    "out_name": ("ファイル名", "File Name"),
+    "out_auto_version": ("連番で上書き防止 (_v001)", "Auto Version (_v001)"),
+    "queue_render": ("キューを順番にレンダー", "Render Queue"),
+    "queue_note": ("実行中は Blender を操作できません", "Blender is busy while the queue runs"),
     "out_export_passes": ("マルチパス (AI拡張用) を有効化", "Enable Multi-Pass (AI Hook)"),
     # Presets JSON
     "preset_save": ("現在設定を JSON 保存", "Save Preset JSON"),
@@ -93,14 +105,30 @@ STRINGS: dict[str, tuple[str, str]] = {
 }
 
 
-def is_ja(context=None) -> bool:
+ADDON_ID = __package__.rpartition(".")[0] if __package__ else "brender"
+
+
+def get_prefs(context=None):
     try:
         ctx = context or bpy.context
-        if ctx and ctx.scene and hasattr(ctx.scene, "brender"):
-            return ctx.scene.brender.ui_language == "JA"
+        addon = ctx.preferences.addons.get(ADDON_ID)
+        return addon.preferences if addon is not None else None
     except Exception:
-        pass
-    return True
+        return None
+
+
+def is_ja(context=None) -> bool:
+    prefs = get_prefs(context)
+    lang = getattr(prefs, "language", "JA") if prefs is not None else "JA"
+    if lang == "JA":
+        return True
+    if lang == "EN":
+        return False
+    try:
+        locale = bpy.app.translations.locale or ""
+    except Exception:
+        locale = ""
+    return locale.startswith("ja")
 
 
 def tr(key: str, context=None) -> str:
@@ -108,3 +136,7 @@ def tr(key: str, context=None) -> str:
     if pair is None:
         return key
     return pair[0] if is_ja(context) else pair[1]
+
+
+def msg(context, ja: str, en: str) -> str:
+    return ja if is_ja(context) else en

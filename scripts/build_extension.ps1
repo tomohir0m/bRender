@@ -3,7 +3,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root "dist"
 if (-not (Test-Path $dist)) { New-Item -ItemType Directory -Path $dist | Out-Null }
 
-$zipPath = Join-Path $dist "bRender_v0.3.0.zip"
+$manifest = Get-Content (Join-Path $root "blender_manifest.toml") -Raw
+if ($manifest -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "version not found in blender_manifest.toml" }
+$version = $Matches[1]
+$zipPath = Join-Path $dist ("bRender_v{0}.zip" -f $version)
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 
 # Build clean Blender 4.2+/5.x Extension zip (root files inside zip directly, plus brender/ compatibility)

@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "brender"
-version = "0.3.0"
+version = "0.3.1"
 name = "bRender — Photoreal Camera & LookDev Studio"
-tagline = "Simple yet customizable ultra-photorealistic camera, optics, lighting & motion studio for Blender"
+tagline = "Photoreal camera, optics, lighting & motion studio"
 maintainer = "tomohir0m"
 type = "add-on"
 

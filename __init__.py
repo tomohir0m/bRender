@@ -5,12 +5,13 @@ from __future__ import annotations
 import bpy
 from bpy.props import PointerProperty
 
+from .core import render_backend
 from .ui import operators, panels, properties
 
 bl_info = {
     "name": "bRender — Photoreal Camera & LookDev Studio",
     "author": "tomohir0m",
-    "version": (0, 3, 0),
+    "version": (0, 3, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > bRender",
     "description": "Ultra-photorealistic real-camera profiles, live optics, 4-layer handheld shake, AF/AE & lighting spaces",
@@ -18,6 +19,8 @@ bl_info = {
 }
 
 _ALL_CLASSES = (
+    properties.BrenderAddonPreferences,
+    properties.BrenderQueueItem,
     properties.BrenderSceneProperties,
     *operators.CLASSES,
     *panels.CLASSES,
@@ -28,9 +31,11 @@ def register() -> None:
     for cls in _ALL_CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.brender = PointerProperty(type=properties.BrenderSceneProperties)
+    render_backend.register_handlers()
 
 
 def unregister() -> None:
+    render_backend.unregister_handlers()
     if hasattr(bpy.types.Scene, "brender"):
         del bpy.types.Scene.brender
     for cls in reversed(_ALL_CLASSES):

@@ -84,8 +84,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     edge_mask = n.new("CompositorNodeEllipseMask")
     edge_mask.name = "BR_EdgeMask"
     edge_mask.location = (-960, -400)
-    compat.safe_set_param(edge_mask, "width", ["Width"], 0.76)
-    compat.safe_set_param(edge_mask, "height", ["Height"], 0.72)
+    compat.set_mask_shape(edge_mask, size=(0.76, 0.72))
 
     edge_blur = n.new("CompositorNodeBlur")
     edge_blur.name = "BR_EdgeBlur"
@@ -198,8 +197,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     vig_mask = n.new("CompositorNodeEllipseMask")
     vig_mask.name = "BR_VigMask"
     vig_mask.location = (340, -490)
-    compat.safe_set_param(vig_mask, "width", ["Width"], 0.88)
-    compat.safe_set_param(vig_mask, "height", ["Height"], 0.84)
+    compat.set_mask_shape(vig_mask, size=(0.88, 0.84))
 
     vig_blur = n.new("CompositorNodeBlur")
     vig_blur.name = "BR_VigBlur"
@@ -329,7 +327,37 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     l.new(g_in.outputs[0], master_a)
     l.new(grain_out_sock, master_b)
 
-    l.new(master_out, g_out.inputs[0])
+    # 9. Before / After split compare (left = raw render, right = bRender optics)
+    cmp_mask = n.new("CompositorNodeBoxMask")
+    cmp_mask.name = "BR_CompareMask"
+    cmp_mask.location = (1150, -300)
+
+    cmp_amt = n.new("CompositorNodeMath")
+    cmp_amt.name = "BR_CompareAmount"
+    cmp_amt.operation = "MULTIPLY"
+    cmp_amt.use_clamp = True
+    cmp_amt.location = (1300, -300)
+    cmp_amt.inputs[1].default_value = 0.0
+    l.new(cmp_mask.outputs[0], cmp_amt.inputs[0])
+
+    cmp_mix, cmp_fac, cmp_a, cmp_b, cmp_out = compat.create_color_mix_node(ng, "MIX", clamp=False)
+    cmp_mix.name = "BR_CompareMix"
+    cmp_mix.location = (1400, 0)
+    l.new(cmp_amt.outputs[0], cmp_fac)
+    l.new(master_out, cmp_a)
+    l.new(g_in.outputs[0], cmp_b)
+    _set_compare_split(cmp_mask, 0.5)
+
+    g_out.location = (1600, 0)
+    l.new(cmp_out, g_out.inputs[0])
+
+
+def _set_compare_split(mask_node, split: float) -> None:
+    """Box mask covering the left `split` fraction of the frame (works for 4.x props and 5.x sockets)."""
+    split = max(0.0, min(1.0, split))
+    cx = split * 0.5
+    width = max(1e-4, split)
+    compat.set_mask_shape(mask_node, center=(cx, 0.5), size=(width, 2.0))
 
 
 def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
@@ -341,7 +369,7 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
     if ng is None or ng.bl_idname != "CompositorNodeTree":
         ng = bpy.data.node_groups.new(OPTICS_GROUP_NAME, "CompositorNodeTree")
         _rebuild_optics_nodegroup(ng)
-    elif "BR_MasterMix" not in ng.nodes or "BR_LoFiMix" not in ng.nodes:
+    elif any(name not in ng.nodes for name in ("BR_MasterMix", "BR_LoFiMix", "BR_CompareMix")):
         _rebuild_optics_nodegroup(ng)
 
     stage = tree.nodes.get(OPTICS_NODE_NAME)
@@ -457,6 +485,14 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     master_mix = nodes.get("BR_MasterMix")
     if master_mix is not None:
         master_mix.inputs[0].default_value = max(0.0, min(1.0, float(getattr(props, "optics_master", 1.0))))
+
+    # 9. Before / After compare split
+    cmp_amt = nodes.get("BR_CompareAmount")
+    if cmp_amt is not None:
+        cmp_amt.inputs[1].default_value = 1.0 if getattr(props, "compare_enabled", False) else 0.0
+    cmp_mask = nodes.get("BR_CompareMask")
+    if cmp_mask is not None:
+        _set_compare_split(cmp_mask, float(getattr(props, "compare_split", 0.5)))
 
 
 def rebuild_optics_fresh(scene: bpy.types.Scene, props, context=None) -> None:

@@ -35,6 +35,7 @@ class CameraProfile:
     default_shake: str
     default_res: str
     lofi_sensor: float = 0.0  # 0 = clean cinema/studio, 0.5-1.0 = rough real dashcam/bodycam ISP texture
+    desc_en: str = ""
 
 
 CAMERA_PROFILES: dict[str, CameraProfile] = {
@@ -222,6 +223,89 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
         default_res="FHD_1080",
         lofi_sensor=0.68,
     ),
+    "GOPRO_HERO_WIDE": CameraProfile(
+        id="GOPRO_HERO_WIDE",
+        name_ja="GoPro HERO (アクションカム・超広角)",
+        name_en="GoPro HERO (Action Cam Ultra-Wide)",
+        desc_ja="1/1.9型センサーの超広角・強い樽型歪み・パンフォーカス。疾走・POV・スポーツ向け",
+        desc_en="Ultra-wide 1/1.9in sensor, strong barrel distortion, deep focus. POV / sports",
+        sensor_width_mm=6.17,
+        focal_length_mm=2.92,
+        fstop=2.5,
+        aperture_blades=0,
+        aperture_ratio=1.0,
+        shutter_angle_deg=120.0,
+        rolling_shutter=True,
+        rolling_duration=0.14,
+        halation=0.10,
+        mist_bloom=0.18,
+        chromatic_aberration=0.30,
+        lens_distortion=0.60,
+        optical_softness=0.14,
+        vignette=0.22,
+        grain=0.22,
+        grain_size=0.75,
+        contrast=0.30,
+        color_look="AgX - Punchy",
+        default_shake="ACTION_RUN",
+        default_res="UHD_4K",
+        lofi_sensor=0.22,
+    ),
+    "DJI_DRONE_24": CameraProfile(
+        id="DJI_DRONE_24",
+        name_ja="ドローン空撮 (4/3型・24mm ジンバル)",
+        name_en="Aerial Drone (4/3 Sensor · 24mm Gimbal)",
+        desc_ja="4/3型センサーの空撮カメラ。ジンバルで滑らかに浮遊する揺れと澄んだ空気感",
+        desc_en="4/3 aerial camera with smooth gimbal float and clear atmosphere",
+        sensor_width_mm=17.3,
+        focal_length_mm=12.3,
+        fstop=2.8,
+        aperture_blades=0,
+        aperture_ratio=1.0,
+        shutter_angle_deg=180.0,
+        rolling_shutter=True,
+        rolling_duration=0.07,
+        halation=0.06,
+        mist_bloom=0.12,
+        chromatic_aberration=0.10,
+        lens_distortion=0.10,
+        optical_softness=0.08,
+        vignette=0.12,
+        grain=0.10,
+        grain_size=0.80,
+        contrast=0.24,
+        color_look="AgX - Medium High Contrast",
+        default_shake="DRONE_GIMBAL",
+        default_res="UHD_4K",
+    ),
+    "CCTV_SECURITY": CameraProfile(
+        id="CCTV_SECURITY",
+        name_ja="防犯カメラ (CCTV・固定広角)",
+        name_en="Security Camera (CCTV Fixed Wide)",
+        desc_ja="天井固定の広角監視カメラ。低ビットレート風の荒さ・強い歪み・高ISOノイズ",
+        desc_en="Ceiling-mounted wide surveillance camera: low-bitrate roughness, heavy distortion, high-ISO noise",
+        sensor_width_mm=5.6,
+        focal_length_mm=2.8,
+        fstop=1.6,
+        aperture_blades=0,
+        aperture_ratio=1.0,
+        shutter_angle_deg=200.0,
+        rolling_shutter=True,
+        rolling_duration=0.22,
+        halation=0.30,
+        mist_bloom=0.40,
+        chromatic_aberration=0.40,
+        lens_distortion=0.75,
+        optical_softness=0.35,
+        vignette=0.30,
+        grain=0.70,
+        grain_size=1.30,
+        contrast=0.20,
+        color_look="AgX - Medium High Contrast",
+        default_shake="TRIPOD",
+        default_res="FHD_1080",
+        lofi_sensor=0.85,
+    ),
 }
 
 
@@ -265,6 +349,7 @@ HANDHELD_PRESETS: dict[str, HandheldPreset] = {
     "WALKING": HandheldPreset("WALKING", "歩き撮り (ステップ衝撃)", "Walking Handheld", 0.40, 0.50, 0.35, 0.72),
     "CAR_DASHCAM": HandheldPreset("CAR_DASHCAM", "車載ドラレコ (路面微振動)", "Car Dashcam Vibration", 0.12, 0.18, 0.85, 0.28),
     "ACTION_RUN": HandheldPreset("ACTION_RUN", "疾走・アクション", "Running / Action", 0.55, 0.85, 0.75, 1.0),
+    "DRONE_GIMBAL": HandheldPreset("DRONE_GIMBAL", "ドローン ジンバル (浮遊感)", "Drone Gimbal Float", 0.30, 0.22, 0.02, 0.0),
 }
 
 
@@ -375,6 +460,19 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
         0.74,
         0.48,
     ),
+    "HDRI_ENVIRONMENT": SpacePreset(
+        "HDRI_ENVIRONMENT",
+        "HDRI: 実写環境マップ (任意の .hdr/.exr)",
+        "HDRI: Real Environment Map (.hdr/.exr)",
+        0.0,
+        6500.0,
+        1.0,
+        30.0,
+        0.0,
+        0.0,
+        0.6,
+        0.10,
+    ),
 }
 
 
@@ -417,11 +515,26 @@ EXPORTABLE_PROPS = [
     "render_scale",
     "quality_tier",
     "fps",
+    "aperture_blades",
+    "rolling_duration",
+    "opt_lofi_sensor",
+    "ae_lag_strength",
+    "video_format",
+    "render_backend_id",
+    "detail_denoise",
+    "custom_samples_override",
+    "custom_samples",
+    "hdri_path",
+    "hdri_strength",
+    "hdri_rotation",
+    "output_dir",
+    "output_name",
+    "output_auto_version",
 ]
 
 
 def save_settings_json(props, filepath: str) -> None:
-    data = {"brender_preset_version": "0.1.0", "settings": {}}
+    data = {"brender_preset_version": "0.3.1", "settings": {}}
     for key in EXPORTABLE_PROPS:
         if hasattr(props, key):
             data["settings"][key] = getattr(props, key)

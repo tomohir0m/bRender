@@ -5,14 +5,17 @@ from __future__ import annotations
 import bpy
 from bpy.props import (
     BoolProperty,
+    CollectionProperty,
     EnumProperty,
     FloatProperty,
     IntProperty,
+    PointerProperty,
     StringProperty,
 )
 
 from ..core import (
     camera_rig,
+    i18n,
     optics_compositor,
     output_pipeline,
     render_backend,
@@ -41,36 +44,64 @@ def _with_guard(fn):
     return wrapper
 
 
+# Blender keeps only borrowed references to dynamic EnumProperty strings, so every
+# item list must stay alive in Python. Cache one list per (kind, language).
+_ENUM_CACHE: dict[tuple, list] = {}
+
+
+def _cached_items(kind: str, build):
+    ja = i18n.is_ja()
+    key = (kind, ja)
+    items = _ENUM_CACHE.get(key)
+    if items is None:
+        items = build(ja)
+        _ENUM_CACHE[key] = items
+    return items
+
+
 def _enum_cameras(self, context):
-    ja = getattr(self, "ui_language", "JA") == "JA"
-    return [
-        (p.id, p.name_ja if ja else p.name_en, p.desc_ja)
-        for p in CAMERA_PROFILES.values()
-    ]
+    return _cached_items(
+        "camera",
+        lambda ja: [
+            (p.id, p.name_ja if ja else p.name_en, p.desc_ja if ja else (p.desc_en or p.name_en))
+            for p in CAMERA_PROFILES.values()
+        ],
+    )
 
 
 def _enum_spaces(self, context):
-    ja = getattr(self, "ui_language", "JA") == "JA"
-    return [
-        (p.id, p.name_ja if ja else p.name_en, "")
-        for p in SPACE_PRESETS.values()
-    ]
+    return _cached_items(
+        "space",
+        lambda ja: [(p.id, p.name_ja if ja else p.name_en, "") for p in SPACE_PRESETS.values()],
+    )
 
 
 def _enum_handheld(self, context):
-    ja = getattr(self, "ui_language", "JA") == "JA"
-    return [
-        (p.id, p.name_ja if ja else p.name_en, "")
-        for p in HANDHELD_PRESETS.values()
-    ]
+    return _cached_items(
+        "handheld",
+        lambda ja: [(p.id, p.name_ja if ja else p.name_en, "") for p in HANDHELD_PRESETS.values()],
+    )
 
 
 def _enum_resolutions(self, context):
-    ja = getattr(self, "ui_language", "JA") == "JA"
-    return [
-        (p.id, p.name_ja if ja else p.name_en, f"{p.width}x{p.height}")
-        for p in RESOLUTION_PRESETS.values()
-    ]
+    return _cached_items(
+        "resolution",
+        lambda ja: [
+            (p.id, p.name_ja if ja else p.name_en, f"{p.width}x{p.height}")
+            for p in RESOLUTION_PRESETS.values()
+        ],
+    )
+
+
+def _enum_backends(self, context):
+    ids = tuple(b.id for b in render_backend.iter_backends())
+    return _cached_items(
+        ("backend", ids),
+        lambda ja: [
+            (b.id, b.name_ja if ja else b.name_en, "")
+            for b in render_backend.iter_backends()
+        ],
+    )
 
 
 @_with_guard
@@ -109,6 +140,23 @@ def _on_output_update(self, context):
         backend.apply(context.scene, self)
 
 
+def _poll_camera(self, obj):
+    return obj.type == "CAMERA"
+
+
+class BrenderQueueItem(bpy.types.PropertyGroup):
+    camera: PointerProperty(name="Camera", type=bpy.types.Object, poll=_poll_camera)
+    enabled: BoolProperty(name="Enabled", default=True)
+    mode: EnumProperty(
+        name="Mode",
+        items=[
+            ("STILL", "Still", "Still image of the current frame"),
+            ("VIDEO", "Video", "Full frame range animation"),
+        ],
+        default="STILL",
+    )
+
+
 class BrenderSceneProperties(bpy.types.PropertyGroup):
     # UI mode & localization
     ui_mode: EnumProperty(
@@ -118,14 +166,6 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
             ("CUSTOM", "カスタム / Custom", "物理パラメータをすべて詳細調整"),
         ],
         default="SIMPLE",
-    )
-    ui_language: EnumProperty(
-        name="Language",
-        items=[
-            ("JA", "日本語", "Japanese UI"),
-            ("EN", "English", "English UI"),
-        ],
-        default="JA",
     )
 
     # 1. Camera & Lens
@@ -254,6 +294,29 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         update=_on_space_live_update,
     )
 
+    hdri_path: StringProperty(
+        name="HDRI File",
+        subtype="FILE_PATH",
+        default="",
+        description=".hdr / .exr 環境マップ / Environment map image",
+    )
+    hdri_strength: FloatProperty(
+        name="HDRI Strength",
+        default=1.0,
+        min=0.0,
+        max=20.0,
+        precision=2,
+        update=_on_space_live_update,
+    )
+    hdri_rotation: FloatProperty(
+        name="HDRI Rotation",
+        default=0.0,
+        min=0.0,
+        max=360.0,
+        precision=1,
+        update=_on_space_live_update,
+    )
+
     # 3. Optical Realism Chain (live Viewport Compositor)
     optics_enabled: BoolProperty(name="Live Optics", default=True, update=_on_optics_update)
     optics_master: FloatProperty(
@@ -346,6 +409,21 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         update=_on_optics_update,
     )
 
+    compare_enabled: BoolProperty(
+        name="Before / After",
+        description="左側に光学処理前、右側に処理後を並べて表示 / Show raw render on the left, bRender optics on the right",
+        default=False,
+        update=_on_optics_update,
+    )
+    compare_split: FloatProperty(
+        name="Split",
+        default=0.5,
+        min=0.0,
+        max=1.0,
+        subtype="FACTOR",
+        update=_on_optics_update,
+    )
+
     # Surface Realizer & Audit
     surf_bevel_mm: FloatProperty(name="Micro Bevel (mm)", default=2.2, min=0.0, max=25.0, precision=2)
     surf_rough_var: FloatProperty(name="Roughness Var", default=0.14, min=0.0, max=0.6, subtype="FACTOR")
@@ -382,8 +460,8 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     quality_tier: EnumProperty(
         name="Quality Tier",
         items=[
-            ("PREVIEW", "高速テスト (48 spp)", "Fast lookdev"),
-            ("PRODUCTION", "本番リアル (192 spp)", "High quality balanced"),
+            ("PREVIEW", "高速テスト (64 spp)", "Fast lookdev"),
+            ("PRODUCTION", "本番リアル (256 spp)", "High quality balanced"),
             ("CINEMA_ULTRA", "究極シネマ (512 spp)", "Maximum physical fidelity"),
         ],
         default="PRODUCTION",
@@ -392,15 +470,7 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     custom_samples_override: BoolProperty(name="Manual Samples", default=False, update=_on_output_update)
     custom_samples: IntProperty(name="Samples", default=256, min=8, max=4096, update=_on_output_update)
     detail_denoise: BoolProperty(name="Detail Denoise", default=True, update=_on_output_update)
-    render_backend_id: EnumProperty(
-        name="Backend",
-        items=[
-            ("CYCLES_PHYSICAL", "Cycles 物理極限", "Physical Cycles backend"),
-            ("EEVEE_NEXT", "EEVEE Next 高速", "Realtime EEVEE Next backend"),
-        ],
-        default="CYCLES_PHYSICAL",
-        update=_on_output_update,
-    )
+    render_backend_id: EnumProperty(name="Backend", items=_enum_backends, update=_on_output_update)
     video_format: EnumProperty(
         name="Video Format",
         items=[
@@ -417,3 +487,44 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         description="Depth / Normal / Albedo / Mist パスを有効化（将来のAI仕上げ連携用）",
         update=_on_output_update,
     )
+
+    # Output folder / naming
+    output_dir: StringProperty(name="Output Folder", subtype="DIR_PATH", default="//renders/")
+    output_name: StringProperty(
+        name="File Name",
+        default="{scene}_{camera}",
+        description="{scene} {camera} {date} {time} が使えます / Tokens: {scene} {camera} {date} {time}",
+    )
+    output_auto_version: BoolProperty(
+        name="Auto Version",
+        default=True,
+        description="_v001, _v002 ... と連番を付けて上書きを防ぐ / Append _v001, _v002 ... to avoid overwriting",
+    )
+
+    # Render queue
+    queue: CollectionProperty(type=BrenderQueueItem)
+    queue_index: IntProperty(default=0)
+
+
+class BrenderAddonPreferences(bpy.types.AddonPreferences):
+    bl_idname = i18n.ADDON_ID
+
+    language: EnumProperty(
+        name="Language / 言語",
+        items=[
+            ("JA", "日本語", "Japanese UI"),
+            ("EN", "English", "English UI"),
+            ("AUTO", "Auto / 自動", "Follow Blender's interface language"),
+        ],
+        default="JA",
+    )
+    auto_gpu: BoolProperty(
+        name="Auto GPU",
+        description="レンダー開始時に GPU (OptiX/CUDA/HIP/oneAPI/Metal) を自動で使う / Use a GPU automatically when rendering",
+        default=True,
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "language")
+        layout.prop(self, "auto_gpu")
