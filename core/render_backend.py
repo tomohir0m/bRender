@@ -18,6 +18,12 @@ from bpy.app.handlers import persistent
 from . import compat
 
 
+def _apply_style_view_transform(vs, props) -> None:
+    if getattr(props, "render_style", "PHOTOREAL") == "TOON":
+        compat.safe_set_enum(vs, "view_transform", ["Standard"])
+        compat.safe_set_enum(vs, "look", ["None"])
+
+
 class RenderBackend(ABC):
     id: str = "BASE"
     name_ja: str = "Base"
@@ -116,6 +122,7 @@ class CyclesPhysicalBackend(RenderBackend):
             [preferred_look, "AgX - Medium High Contrast", "AgX - Punchy", "None"],
         )
         vs.exposure = float(getattr(props, "exposure_ev", 0.0))
+        _apply_style_view_transform(vs, props)
 
         # Optional multi-pass export hook (Depth, Normal, Diffuse Color / Albedo, Mist) for future AI Refiner
         if getattr(props, "enable_multipass_hook", False):
@@ -146,6 +153,7 @@ class EeveeNextBackend(RenderBackend):
         compat.safe_set_enum(vs, "view_transform", ["AgX", "Filmic", "Standard"])
         compat.safe_set_enum(vs, "look", ["AgX - Medium High Contrast", "AgX - Punchy", "None"])
         vs.exposure = float(getattr(props, "exposure_ev", 0.0))
+        _apply_style_view_transform(vs, props)
 
 
 _BACKENDS: dict[str, RenderBackend] = {

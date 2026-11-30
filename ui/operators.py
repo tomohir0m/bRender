@@ -11,6 +11,9 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 from ..core import (
     camera_rig,
     cctv,
+    fantasy_fx,
+    style_compositor,
+    styles,
     i18n,
     optics_compositor,
     output_pipeline,
@@ -278,6 +281,7 @@ def prepare_scene_for_render(context, is_video: bool) -> str:
     prefs = i18n.get_prefs(context)
     render_backend.ensure_gpu(scene, enabled=getattr(prefs, "auto_gpu", True))
     optics_compositor.sync_optics_from_props(scene, props, context=context)
+    style_compositor.sync_style(scene, props)
     path = output_pipeline.prepare_render(scene, props, is_video=is_video)
     cctv.sync_cctv(scene, props)
     render_backend.mark_render_started(scene)
@@ -399,6 +403,42 @@ class BRENDER_OT_queue_render(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BRENDER_OT_reapply_style(bpy.types.Operator):
+    bl_idname = "brender.reapply_style"
+    bl_label = "Re-apply Render Style"
+    bl_description = "追加したオブジェクトにもスタイルを適用し直します / Re-apply the style (e.g. to newly added objects)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        styles.apply_render_style(context.scene, context.scene.brender, context)
+        self.report({"INFO"}, msg(context, "スタイルを適用し直しました", "Re-applied render style"))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_fx_add(bpy.types.Operator):
+    bl_idname = "brender.fx_add"
+    bl_label = "Add Fantasy Effect"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = context.scene.brender
+        fantasy_fx.add_fx(context.scene, props, props.fx_particle_type)
+        fx = fantasy_fx.FX_TYPES[props.fx_particle_type]
+        self.report({"INFO"}, msg(context, f"エフェクトを追加しました: {fx.name_ja}", f"Added effect: {fx.name_en}"))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_fx_remove_all(bpy.types.Operator):
+    bl_idname = "brender.fx_remove_all"
+    bl_label = "Remove All Fantasy Effects"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        n = fantasy_fx.remove_fx(context.scene)
+        self.report({"INFO"}, msg(context, f"{n} 個のエフェクトを削除しました", f"Removed {n} effect(s)"))
+        return {"FINISHED"}
+
+
 # ---------------------------------------------------------------------------
 # JSON presets
 # ---------------------------------------------------------------------------
@@ -458,4 +498,7 @@ CLASSES = (
     BRENDER_OT_queue_render,
     BRENDER_OT_save_preset,
     BRENDER_OT_load_preset,
+    BRENDER_OT_reapply_style,
+    BRENDER_OT_fx_add,
+    BRENDER_OT_fx_remove_all,
 )

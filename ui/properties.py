@@ -5,6 +5,7 @@ from __future__ import annotations
 import bpy
 from bpy.props import (
     BoolProperty,
+    FloatVectorProperty,
     CollectionProperty,
     EnumProperty,
     FloatProperty,
@@ -21,7 +22,9 @@ from ..core import (
     output_pipeline,
     render_backend,
     space_lighting,
+    styles,
 )
+from ..core import fantasy_fx
 from ..core.presets import (
     CAMERA_PROFILES,
     HANDHELD_PRESETS,
@@ -145,6 +148,77 @@ def _on_cctv_enabled_update(self, context):
 
 
 @_with_guard
+def _on_style_live(self, context):
+    if context and context.scene:
+        styles.sync_style_live(context.scene, self)
+
+
+@_with_guard
+def _on_fx_particles(self, context):
+    if context and context.scene:
+        fantasy_fx.sync_fx(context.scene, self)
+
+
+def _on_render_style(self, context):
+    if context and context.scene:
+        styles.apply_render_style(context.scene, self, context)
+
+
+def _on_toon_preset(self, context):
+    styles.apply_toon_preset(self, self.toon_preset)
+    if context and context.scene and self.render_style == "TOON":
+        styles.sync_style_live(context.scene, self)
+
+
+def _on_fantasy_look(self, context):
+    styles.apply_fantasy_look(self, self.fantasy_look)
+    if context and context.scene and self.render_style == "FANTASY":
+        styles.sync_style_live(context.scene, self)
+
+
+def _on_outline_method(self, context):
+    if context and context.scene and self.render_style == "TOON":
+        from ..core import toon
+
+        toon.apply_outlines(context.scene, self, context)
+        styles.sync_style_live(context.scene, self)
+
+
+def _enum_toon_presets(self, context):
+    return _cached_items(
+        "toon",
+        lambda ja: [(p.id, p.name_ja if ja else p.name_en, "") for p in styles.TOON_PRESETS.values()],
+    )
+
+
+def _enum_fantasy_looks(self, context):
+    return _cached_items(
+        "fantasy",
+        lambda ja: [(p.id, p.name_ja if ja else p.name_en, "") for p in styles.FANTASY_LOOKS.values()],
+    )
+
+
+def _enum_fx_types(self, context):
+    return _cached_items(
+        "fx",
+        lambda ja: [(p.id, p.name_ja if ja else p.name_en, "") for p in fantasy_fx.FX_TYPES.values()],
+    )
+
+
+def _enum_outline_methods(self, context):
+    return _cached_items(
+        "outline",
+        lambda ja: [
+            ("INVERTED_HULL", "反転ハル (軽い・ビューポート表示)" if ja else "Inverted Hull (fast, viewport)", ""),
+            ("LINE_ART", "Line Art (きれいな線・やや重い)" if ja else "Line Art (clean lines, heavier)", ""),
+            ("FREESTYLE", "Freestyle (最高品質・レンダーのみ)" if ja else "Freestyle (best quality, render only)", ""),
+            ("COMPOSITOR", "コンポジター (深度・法線から検出)" if ja else "Compositor (depth / normal edges)", ""),
+            ("NONE", "なし" if ja else "None", ""),
+        ],
+    )
+
+
+@_with_guard
 def _on_handheld_preset_change(self, context):
     hp = HANDHELD_PRESETS.get(self.handheld_preset)
     if hp is not None:
@@ -180,6 +254,65 @@ class BrenderQueueItem(bpy.types.PropertyGroup):
 
 
 class BrenderSceneProperties(bpy.types.PropertyGroup):
+    # Render style (0.4.0)
+    render_style: EnumProperty(
+        name="Render Style",
+        items=[
+            ("PHOTOREAL", "実写 / Photoreal", "実写カメラの表現 / Real camera look"),
+            ("TOON", "トゥーン / Toon", "セルシェーディングと輪郭線 / Cel shading and outlines"),
+            ("FANTASY", "ファンタジー / Fantasy", "光のにじみ・色彩演出・パーティクル / Glow, color and particles"),
+        ],
+        default="PHOTOREAL",
+        update=_on_render_style,
+    )
+
+    # Toon
+    toon_preset: EnumProperty(name="Toon Preset", items=_enum_toon_presets, update=_on_toon_preset)
+    toon_steps: IntProperty(name="Tones", default=2, min=1, max=6, update=_on_style_live)
+    toon_softness: FloatProperty(name="Edge Softness", default=0.02, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    toon_shadow_color: FloatVectorProperty(
+        name="Shadow Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.60, 0.56, 0.78), update=_on_style_live
+    )
+    toon_rim: FloatProperty(name="Rim Light", default=0.45, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    toon_rim_color: FloatVectorProperty(
+        name="Rim Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(1.0, 0.95, 0.9), update=_on_style_live
+    )
+    toon_specular: FloatProperty(name="Highlight", default=0.6, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    toon_outline_method: EnumProperty(name="Outline", items=_enum_outline_methods, update=_on_outline_method)
+    toon_outline_width: FloatProperty(name="Line Width", default=1.0, min=0.1, max=5.0, precision=2, update=_on_style_live)
+    toon_outline_color: FloatVectorProperty(
+        name="Line Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.03, 0.03, 0.05), update=_on_style_live
+    )
+    toon_painterly: FloatProperty(name="Painterly", default=0.0, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    toon_painterly_size: IntProperty(name="Brush Size", default=14, min=2, max=40, update=_on_style_live)
+    toon_posterize: FloatProperty(name="Posterize", default=0.0, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    toon_comic: FloatProperty(name="Comic Ink", default=0.0, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+
+    # Fantasy look
+    fantasy_look: EnumProperty(name="Fantasy Look", items=_enum_fantasy_looks, update=_on_fantasy_look)
+    fx_glow: FloatProperty(name="Glow", default=0.55, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    fx_glow_threshold: FloatProperty(name="Glow Threshold", default=0.65, min=0.1, max=3.0, precision=2, update=_on_style_live)
+    fx_diffusion: FloatProperty(name="Diffusion", default=0.4, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    fx_saturation: FloatProperty(name="Saturation", default=0.9, min=0.0, max=2.0, precision=2, update=_on_style_live)
+    fx_shadow_tint: FloatVectorProperty(
+        name="Shadow Tint", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.62, 0.50, 0.70), update=_on_style_live
+    )
+    fx_highlight_tint: FloatVectorProperty(
+        name="Highlight Tint", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.55, 0.50, 0.48), update=_on_style_live
+    )
+    fx_vignette: FloatProperty(name="Color Vignette", default=0.25, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+    fx_vignette_color: FloatVectorProperty(
+        name="Vignette Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.55, 0.45, 0.70), update=_on_style_live
+    )
+    fx_painterly: FloatProperty(name="Soft Painterly", default=0.0, min=0.0, max=1.0, subtype="FACTOR", update=_on_style_live)
+
+    # Fantasy particles
+    fx_particle_type: EnumProperty(name="Effect", items=_enum_fx_types)
+    fx_particle_density: FloatProperty(name="Density", default=1.0, min=0.05, max=5.0, precision=2, update=_on_fx_particles)
+    fx_particle_size: FloatProperty(name="Size", default=1.0, min=0.1, max=5.0, precision=2, update=_on_fx_particles)
+    fx_particle_glow: FloatProperty(name="Glow", default=1.0, min=0.0, max=5.0, precision=2, update=_on_fx_particles)
+    fx_particle_speed: FloatProperty(name="Motion", default=1.0, min=0.0, max=5.0, precision=2, update=_on_fx_particles)
+
     # UI mode & localization
     ui_mode: EnumProperty(
         name="UI Mode",

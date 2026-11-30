@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import bpy
 
-from ..core import camera_rig, i18n
+from ..core import camera_rig, fantasy_fx, i18n
 from ..core.i18n import tr
 
 _CATEGORY = "bRender"
@@ -38,6 +38,11 @@ class BRENDER_PT_main(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         props = context.scene.brender
+
+        row = layout.row(align=True)
+        row.scale_y = 1.2
+        for style_id, key in (("PHOTOREAL", "style_photoreal"), ("TOON", "style_toon"), ("FANTASY", "style_fantasy")):
+            row.prop_enum(props, "render_style", style_id, text=tr(key, context))
 
         row = layout.row(align=True)
         row.prop(props, "ui_mode", expand=True)
@@ -117,6 +122,117 @@ class BRENDER_PT_cctv(_BrenderSubPanel, bpy.types.Panel):
         col.prop(props, "cctv_compression", text=tr("cctv_compression", context))
 
 
+class BRENDER_PT_toon(_BrenderSubPanel, bpy.types.Panel):
+    bl_idname = "BRENDER_PT_toon"
+    title_key = "sec_toon"
+    title_icon = "SHADING_SOLID"
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.brender.render_style == "TOON"
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.brender
+        custom = self.is_custom(context)
+
+        layout.prop(props, "toon_preset", text="")
+        layout.operator("brender.reapply_style", text=tr("style_reapply", context), icon="FILE_REFRESH")
+
+        col = layout.column(align=True)
+        col.label(text=tr("toon_shading", context))
+        col.prop(props, "toon_steps", text=tr("toon_steps", context))
+        col.prop(props, "toon_shadow_color", text=tr("toon_shadow", context))
+        if custom:
+            col.prop(props, "toon_softness", text=tr("toon_soft", context))
+            col.prop(props, "toon_specular", text=tr("toon_spec", context))
+            row = col.row(align=True)
+            row.prop(props, "toon_rim", text=tr("toon_rim", context))
+            row.prop(props, "toon_rim_color", text="")
+        else:
+            col.prop(props, "toon_rim", text=tr("toon_rim", context))
+
+        col = layout.column(align=True)
+        col.label(text=tr("toon_outline", context))
+        col.prop(props, "toon_outline_method", text="")
+        if props.toon_outline_method != "NONE":
+            row = col.row(align=True)
+            row.prop(props, "toon_outline_width", text=tr("toon_line_width", context))
+            row.prop(props, "toon_outline_color", text="")
+
+        col = layout.column(align=True)
+        col.label(text=tr("toon_post", context))
+        row = col.row(align=True)
+        row.prop(props, "toon_painterly", text=tr("toon_painterly", context))
+        if custom:
+            row.prop(props, "toon_painterly_size", text="")
+        col.prop(props, "toon_posterize", text=tr("toon_posterize", context))
+        col.prop(props, "toon_comic", text=tr("toon_comic", context))
+        layout.label(text=tr("toon_eevee_note", context), icon="INFO")
+
+
+class BRENDER_PT_fantasy(_BrenderSubPanel, bpy.types.Panel):
+    bl_idname = "BRENDER_PT_fantasy"
+    title_key = "sec_fantasy"
+    title_icon = "OUTLINER_OB_LIGHTPROBE"
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.brender.render_style == "FANTASY"
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.brender
+        custom = self.is_custom(context)
+
+        layout.prop(props, "fantasy_look", text="")
+        col = layout.column(align=True)
+        col.prop(props, "fx_glow", text=tr("fx_glow", context))
+        col.prop(props, "fx_diffusion", text=tr("fx_diffusion", context))
+        col.prop(props, "fx_saturation", text=tr("fx_saturation", context))
+        col.prop(props, "fx_vignette", text=tr("fx_vignette", context))
+        if custom:
+            col.prop(props, "fx_glow_threshold", text=tr("fx_glow_thr", context))
+            col.prop(props, "fx_painterly", text=tr("fx_painterly", context))
+            row = col.row(align=True)
+            row.prop(props, "fx_shadow_tint", text=tr("fx_shadow_tint", context))
+            row = col.row(align=True)
+            row.prop(props, "fx_highlight_tint", text=tr("fx_highlight_tint", context))
+            row = col.row(align=True)
+            row.prop(props, "fx_vignette_color", text=tr("fx_vignette_color", context))
+
+
+class BRENDER_PT_fantasy_fx(_BrenderSubPanel, bpy.types.Panel):
+    bl_idname = "BRENDER_PT_fantasy_fx"
+    bl_parent_id = "BRENDER_PT_fantasy"
+    title_key = "sec_fx"
+    title_icon = "PARTICLES"
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.brender.render_style == "FANTASY"
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.brender
+        row = layout.row(align=True)
+        row.prop(props, "fx_particle_type", text="")
+        row.operator("brender.fx_add", text="", icon="ADD")
+        row.operator("brender.fx_remove_all", text="", icon="TRASH")
+        active = fantasy_fx.active_fx(context.scene)
+        if active:
+            names = [
+                (fantasy_fx.FX_TYPES[a].name_ja if i18n.is_ja(context) else fantasy_fx.FX_TYPES[a].name_en)
+                for a in active if a in fantasy_fx.FX_TYPES
+            ]
+            layout.label(text=" / ".join(names), icon="CHECKMARK")
+        col = layout.column(align=True)
+        col.prop(props, "fx_particle_density", text=tr("fx_density", context))
+        col.prop(props, "fx_particle_size", text=tr("fx_size", context))
+        col.prop(props, "fx_particle_glow", text=tr("fx_pglow", context))
+        col.prop(props, "fx_particle_speed", text=tr("fx_speed", context))
+
+
 class BRENDER_PT_space(_BrenderSubPanel, bpy.types.Panel):
     bl_idname = "BRENDER_PT_space"
     title_key = "sec_space"
@@ -154,6 +270,10 @@ class BRENDER_PT_optics(_BrenderSubPanel, bpy.types.Panel):
     bl_idname = "BRENDER_PT_optics"
     title_key = "sec_optics"
     title_icon = "SHADERFX"
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.brender.render_style != "TOON"
 
     def draw(self, context):
         layout = self.layout
@@ -193,6 +313,10 @@ class BRENDER_PT_surface(_BrenderSubPanel, bpy.types.Panel):
     title_key = "surf_title"
     title_icon = "MATERIAL"
     bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.brender.render_style == "PHOTOREAL"
 
     def draw(self, context):
         layout = self.layout
@@ -347,6 +471,9 @@ CLASSES = (
     BRENDER_PT_main,
     BRENDER_PT_camera,
     BRENDER_PT_cctv,
+    BRENDER_PT_toon,
+    BRENDER_PT_fantasy,
+    BRENDER_PT_fantasy_fx,
     BRENDER_PT_space,
     BRENDER_PT_optics,
     BRENDER_PT_surface,

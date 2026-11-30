@@ -576,14 +576,46 @@ EXPORTABLE_PROPS = [
     "cctv_ir_strength",
     "cctv_stutter",
     "cctv_compression",
+    "render_style",
+    "toon_preset",
+    "toon_steps",
+    "toon_softness",
+    "toon_shadow_color",
+    "toon_rim",
+    "toon_rim_color",
+    "toon_specular",
+    "toon_outline_method",
+    "toon_outline_width",
+    "toon_outline_color",
+    "toon_painterly",
+    "toon_painterly_size",
+    "toon_posterize",
+    "toon_comic",
+    "fantasy_look",
+    "fx_glow",
+    "fx_glow_threshold",
+    "fx_diffusion",
+    "fx_saturation",
+    "fx_shadow_tint",
+    "fx_highlight_tint",
+    "fx_vignette",
+    "fx_vignette_color",
+    "fx_painterly",
+    "fx_particle_density",
+    "fx_particle_size",
+    "fx_particle_glow",
+    "fx_particle_speed",
 ]
 
 
 def save_settings_json(props, filepath: str) -> None:
-    data = {"brender_preset_version": "0.3.1", "settings": {}}
+    data = {"brender_preset_version": "0.4.0", "settings": {}}
     for key in EXPORTABLE_PROPS:
         if hasattr(props, key):
-            data["settings"][key] = getattr(props, key)
+            val = getattr(props, key)
+            if not isinstance(val, (str, int, float, bool)):
+                val = list(val)  # colors / vectors
+            data["settings"][key] = val
     Path(filepath).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 

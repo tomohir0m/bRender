@@ -444,10 +444,8 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
         tree.links.new(upstream_sock, stage.inputs[0])
 
     # Route stage output to Composite / GroupOutput
-    already_linked = any(
-        lk.from_node == stage and lk.to_node == out_node for lk in out_img_in.links
-    )
-    if not already_linked:
+    # Already feeding the output (directly or through the style stage) -> keep the chain intact
+    if not stage.outputs[0].is_linked:
         tree.links.new(stage.outputs[0], out_img_in)
 
     if context is not None:
@@ -458,7 +456,8 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
 def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     """Push Brender UI sliders live into the `Brender_Optics` node group."""
     stage = ensure_optics_chain(scene, context=context)
-    stage.mute = not bool(getattr(props, "optics_enabled", True))
+    # Toon style replaces the photographic optics entirely
+    stage.mute = not bool(getattr(props, "optics_enabled", True)) or getattr(props, "render_style", "PHOTOREAL") == "TOON"
     ng = stage.node_tree
     if ng is None:
         return
