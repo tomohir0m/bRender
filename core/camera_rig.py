@@ -7,7 +7,7 @@ import math
 import bpy
 from mathutils import Vector
 
-from . import compat
+from . import compat, exposure
 from .presets import CAMERA_PROFILES, HANDHELD_PRESETS
 
 SHAKE_MOD_PREFIX = "BRENDER_SHAKE_"
@@ -88,6 +88,19 @@ def apply_camera_profile(scene: bpy.types.Scene, props, profile_id: str) -> None
     props.cctv_enabled = prof.cctv
     if prof.cctv:
         props.cctv_osd = True
+        if prof.recorder == "DASHCAM":
+            # Typical dashcam burn-in: date/time + vehicle speed, no camera name, no REC
+            props.cctv_label = ""
+            props.cctv_show_rec = False
+            props.cctv_show_speed = True
+            props.cctv_date_format = "YMD_JP"
+            props.cctv_compression = 0.25
+        else:
+            if not props.cctv_label.strip():
+                props.cctv_label = "CAM 01"
+            props.cctv_show_rec = True
+            props.cctv_show_speed = False
+            props.cctv_date_format = "YMD"
 
     # Sync optical look sliders to authentic camera/lens profile
     props.opt_halation = prof.halation
@@ -328,7 +341,7 @@ def bake_auto_exposure_lag(scene: bpy.types.Scene, props) -> int:
     lights = [o for o in scene.objects if o.type == "LIGHT"]
 
     _, sc_fcurves = compat.ensure_fcurves(scene, f"{scene.name}_BrenderAE")
-    fc_ev = compat.ensure_fcurve(sc_fcurves, "view_settings.exposure", 0)
+    fc_ev = compat.ensure_fcurve(sc_fcurves, exposure.data_path(scene), 0)
     fc_ev.keyframe_points.clear()
 
     # Exponential lag filter (tau ~ 0.38s like real smartphone/cinema AE metering)
@@ -393,8 +406,8 @@ def clear_af_bake(scene: bpy.types.Scene, props) -> bool:
 
 def clear_ae_bake(scene: bpy.types.Scene, props) -> bool:
     """Remove baked AE keys and restore the exposure slider value."""
-    removed = compat.remove_fcurve(scene, "view_settings.exposure", 0)
-    scene.view_settings.exposure = float(props.exposure_ev)
+    removed = compat.remove_fcurve(scene, exposure.data_path(scene), 0)
+    exposure.set_static(scene, float(props.exposure_ev))
     if AE_BASE_KEY in scene:
         del scene[AE_BASE_KEY]
     return removed
@@ -408,4 +421,4 @@ def has_af_bake(scene: bpy.types.Scene) -> bool:
 
 
 def has_ae_bake(scene: bpy.types.Scene) -> bool:
-    return compat.find_fcurve(scene, "view_settings.exposure", 0) is not None
+    return exposure.find_fcurve(scene) is not None

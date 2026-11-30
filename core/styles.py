@@ -28,12 +28,12 @@ class ToonPreset:
 
 
 TOON_PRESETS: dict[str, ToonPreset] = {
-    "ANIME_CEL": ToonPreset("ANIME_CEL", "アニメ調セル (2 階調・リムライト)", "Anime Cel (2 tones + rim)", 2, 0.02, (0.60, 0.56, 0.78), 0.45, 0.6, 1.0, 0.0, 0.0, 0.0),
-    "SOFT_CEL": ToonPreset("SOFT_CEL", "やわらかセル (3 階調・ぼかし境界)", "Soft Cel (3 soft tones)", 3, 0.12, (0.66, 0.62, 0.80), 0.25, 0.3, 0.6, 0.0, 0.0, 0.0),
-    "FLAT": ToonPreset("FLAT", "フラット (影なし・ベタ塗り)", "Flat (no shading)", 1, 0.0, (1.0, 1.0, 1.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
-    "COMIC": ToonPreset("COMIC", "モノクロ・マンガ調 (白黒インク)", "Comic Ink (B/W)", 2, 0.01, (0.25, 0.25, 0.25), 0.0, 0.8, 1.6, 0.0, 0.0, 1.0),
-    "PAINTERLY": ToonPreset("PAINTERLY", "絵画調 (筆のタッチ)", "Painterly (brush strokes)", 4, 0.9, (0.58, 0.55, 0.70), 0.2, 0.15, 0.4, 1.0, 0.0, 0.0),
-    "POSTER": ToonPreset("POSTER", "ポスター調 (色数を減らす)", "Poster (reduced colors)", 3, 0.03, (0.50, 0.48, 0.62), 0.3, 0.5, 0.8, 0.0, 1.0, 0.0),
+    "ANIME_CEL": ToonPreset("ANIME_CEL", "アニメ (2 階調・リムライト)", "Anime (2 tones, rim light)", 2, 0.02, (0.60, 0.56, 0.78), 0.45, 0.6, 1.0, 0.0, 0.0, 0.0),
+    "SOFT_CEL": ToonPreset("SOFT_CEL", "アニメ・ソフト (3 階調・境界ぼかし)", "Anime Soft (3 tones, soft edges)", 3, 0.12, (0.66, 0.62, 0.80), 0.25, 0.3, 0.6, 0.0, 0.0, 0.0),
+    "FLAT": ToonPreset("FLAT", "フラット (陰影なし)", "Flat (no shading)", 1, 0.0, (1.0, 1.0, 1.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
+    "COMIC": ToonPreset("COMIC", "白黒マンガ", "Black & White Comic", 2, 0.01, (0.25, 0.25, 0.25), 0.0, 0.8, 1.6, 0.0, 0.0, 1.0),
+    "PAINTERLY": ToonPreset("PAINTERLY", "絵画風", "Painterly", 4, 0.9, (0.58, 0.55, 0.70), 0.2, 0.15, 0.4, 1.0, 0.0, 0.0),
+    "POSTER": ToonPreset("POSTER", "ポスター風 (減色)", "Poster (fewer colors)", 3, 0.03, (0.50, 0.48, 0.62), 0.3, 0.5, 0.8, 0.0, 1.0, 0.0),
 }
 
 
@@ -54,11 +54,11 @@ class FantasyLook:
 
 
 FANTASY_LOOKS: dict[str, FantasyLook] = {
-    "DREAMY": FantasyLook("DREAMY", "ドリーミー (パステル・光のにじみ)", "Dreamy (pastel glow)", 0.55, 0.65, 0.4, 0.9, (0.62, 0.50, 0.70), (0.55, 0.50, 0.48), 0.25, (0.55, 0.45, 0.70), 0.0),
-    "STORYBOOK": FantasyLook("STORYBOOK", "絵本 (鮮やか・やわらか)", "Storybook (vivid & soft)", 0.3, 0.8, 0.2, 1.3, (0.45, 0.50, 0.62), (0.62, 0.55, 0.42), 0.3, (0.30, 0.20, 0.10), 0.35),
-    "DARK": FantasyLook("DARK", "ダークファンタジー (青緑×橙・重い影)", "Dark Fantasy (teal & orange)", 0.35, 0.9, 0.1, 0.85, (0.35, 0.55, 0.60), (0.66, 0.52, 0.36), 0.55, (0.0, 0.01, 0.02), 0.0),
-    "ETHEREAL": FantasyLook("ETHEREAL", "幻想の光 (シアン×マゼンタ)", "Ethereal (cyan & magenta)", 0.7, 0.55, 0.45, 1.1, (0.42, 0.60, 0.72), (0.68, 0.48, 0.66), 0.3, (0.05, 0.05, 0.25), 0.0),
-    "GOLDEN_MYTH": FantasyLook("GOLDEN_MYTH", "神話の黄金光 (逆光・荘厳)", "Golden Myth (backlit gold)", 0.6, 0.75, 0.3, 1.1, (0.45, 0.45, 0.58), (0.72, 0.58, 0.32), 0.35, (0.20, 0.10, 0.02), 0.0),
+    "DREAMY": FantasyLook("DREAMY", "ソフト (パステル・にじみ強め)", "Soft (pastel, strong glow)", 0.55, 0.65, 0.4, 0.9, (0.62, 0.50, 0.70), (0.55, 0.50, 0.48), 0.25, (0.55, 0.45, 0.70), 0.0),
+    "STORYBOOK": FantasyLook("STORYBOOK", "絵本風 (高彩度・やわらかい)", "Storybook (vivid, soft)", 0.3, 0.8, 0.2, 1.3, (0.45, 0.50, 0.62), (0.62, 0.55, 0.42), 0.3, (0.30, 0.20, 0.10), 0.35),
+    "DARK": FantasyLook("DARK", "ダーク (青緑×オレンジ・暗め)", "Dark (teal & orange)", 0.35, 0.9, 0.1, 0.85, (0.35, 0.55, 0.60), (0.66, 0.52, 0.36), 0.55, (0.0, 0.01, 0.02), 0.0),
+    "ETHEREAL": FantasyLook("ETHEREAL", "クール (シアン×マゼンタ)", "Cool (cyan & magenta)", 0.7, 0.55, 0.45, 1.1, (0.42, 0.60, 0.72), (0.68, 0.48, 0.66), 0.3, (0.05, 0.05, 0.25), 0.0),
+    "GOLDEN_MYTH": FantasyLook("GOLDEN_MYTH", "ゴールド (暖色の逆光)", "Gold (warm backlight)", 0.6, 0.75, 0.3, 1.1, (0.45, 0.45, 0.58), (0.72, 0.58, 0.32), 0.35, (0.20, 0.10, 0.02), 0.0),
 }
 
 

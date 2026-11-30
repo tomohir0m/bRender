@@ -14,7 +14,7 @@ from .optics_compositor import OPTICS_NODE_NAME
 
 STYLE_GROUP_NAME = "Brender_Style_v1"
 STYLE_NODE_NAME = "Brender_Style_Stage"
-_REQUIRED = ("BR_KuwaharaMix", "BR_PosterMix", "BR_ComicMix", "BR_EdgeMix", "BR_GlowAdd", "BR_VigMixFx")
+_REQUIRED = ("BR_KuwaharaMix", "BR_PosterMix", "BR_ComicMix", "BR_EdgeMix", "BR_GlowAdd", "BR_VigMixFx", "BR_FxSatScale")
 
 
 def _ensure_interface(ng) -> None:
@@ -172,22 +172,30 @@ def _rebuild(ng) -> None:
     # --- Fantasy: soft diffusion (screen-blended blur) -----------------------------------------
     diff_blur = _blur(n, "BR_FxDiffuseBlur", (400, 300), 3.0)
     l.new(glow_out, diff_blur.inputs[0])
-    _, _, a, b, diff_out = _mix(ng, "BR_DiffuseMix", "SCREEN", (600, 0))
+    _, _, a, b, diff_out = _mix(ng, "BR_DiffuseMix", "LIGHTEN", (600, 0))
     l.new(glow_out, a)
     l.new(diff_blur.outputs[0], b)
 
-    # --- Fantasy: saturation ----------------------------------------------------------------------
-    hsv = n.new("CompositorNodeHueSat")
-    hsv.name = "BR_FxHueSat"
-    hsv.location = (800, 0)
-    l.new(diff_out, hsv.inputs["Image"])
+    # --- Fantasy: saturation (HDR-safe: bw + (img - bw) * s; HueSat shifts hue on values > 1) ---------
+    sat_bw = n.new("CompositorNodeRGBToBW")
+    sat_bw.location = (700, 220)
+    l.new(diff_out, sat_bw.inputs[0])
+    _, _, a, b, sat_diff = _mix(ng, "BR_FxSatDiff", "SUBTRACT", (760, 0), fac=1.0)
+    l.new(diff_out, a)
+    l.new(sat_bw.outputs[0], b)
+    _, _, a, b, sat_scaled = _mix(ng, "BR_FxSatScale", "MULTIPLY", (860, 0), fac=1.0)
+    l.new(sat_diff, a)
+    b.default_value = (1.0, 1.0, 1.0, 1.0)
+    _, _, a, b, sat_out = _mix(ng, "BR_FxSatAdd", "ADD", (960, 0), fac=1.0)
+    l.new(sat_scaled, a)
+    l.new(sat_bw.outputs[0], b)
 
     # --- Fantasy: split-tone grade ---------------------------------------------------------------
     grade = n.new("CompositorNodeColorBalance")
     grade.name = "BR_FxGrade"
     grade.location = (1000, 0)
     compat.safe_set_enum(grade, "correction_method", ["LIFT_GAMMA_GAIN"])
-    l.new(hsv.outputs[0], grade.inputs["Image"] if "Image" in grade.inputs else grade.inputs[1])
+    l.new(sat_out, grade.inputs["Image"] if "Image" in grade.inputs else grade.inputs[1])
 
     # --- Fantasy: colored vignette --------------------------------------------------------------
     vmask = n.new("CompositorNodeEllipseMask")
@@ -236,7 +244,7 @@ def ensure_style_chain(scene: bpy.types.Scene) -> bpy.types.Node:
 
     out_in = out_node.inputs[0]
     # Insert between whatever feeds the output (normally the optics stage) and the output
-    if not any(lk.from_node == stage for lk in out_in.links):
+    if not stage.outputs[0].is_linked:
         upstream = out_in.links[0].from_socket if out_in.is_linked else None
         if upstream is None:
             optics = tree.nodes.get(OPTICS_NODE_NAME)
@@ -256,9 +264,11 @@ def ensure_style_chain(scene: bpy.types.Scene) -> bpy.types.Node:
 
 
 def _lgg_from_tints(shadow, highlight, strength):
-    lift = tuple(1.0 + (c - 0.5) * 0.35 * strength for c in shadow[:3])
+    """Split-tone as per-channel gamma (shadows) + gain (highlights). Lift is kept neutral: with
+    scene-linear HDR input (e.g. a lantern core at 50) lift goes negative and flips hues to cyan."""
+    gamma = tuple(1.0 + (c - 0.5) * 0.30 * strength for c in shadow[:3])
     gain = tuple(1.0 + (c - 0.5) * 0.45 * strength for c in highlight[:3])
-    return lift, gain
+    return gamma, gain
 
 
 def sync_style(scene: bpy.types.Scene, props) -> None:
@@ -267,6 +277,10 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
         return  # nothing to mute yet; never create the stage for photoreal-only users
     stage = ensure_style_chain(scene)
     stage.mute = style == "PHOTOREAL"
+    from . import exposure
+
+    if exposure.in_osd_mode(scene):
+        exposure.ensure_node(scene)
     nodes = stage.node_tree.nodes
     toon = style == "TOON"
     fantasy = style == "FANTASY"
@@ -303,16 +317,24 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
     if glow is not None:
         compat.safe_set_param(glow, "threshold", ["Threshold"], float(props.fx_glow_threshold))
     set_fac("BR_DiffuseMix", props.fx_diffusion * 0.5 if fantasy else 0.0)
-    hsv = nodes.get("BR_FxHueSat")
-    if hsv is not None:
-        compat.safe_set_param(hsv, "color_saturation", ["Saturation"], float(props.fx_saturation) if fantasy else 1.0)
+    diff_mix = nodes.get("BR_DiffuseMix")
+    if diff_mix is not None:
+        # Screen blend assumes 0..1 values and flips hues on HDR highlights; Lighten (max) is HDR-safe
+        compat.safe_set_enum(diff_mix, "blend_type", ["LIGHTEN"])
+    sat_scale = nodes.get("BR_FxSatScale")
+    if sat_scale is not None:
+        sv = float(props.fx_saturation) if fantasy else 1.0
+        socks = [s for s in sat_scale.inputs if s.type == "RGBA"]
+        if len(socks) >= 2:
+            socks[1].default_value = (sv, sv, sv, 1.0)
     grade = nodes.get("BR_FxGrade")
     if grade is not None:
         if fantasy:
-            lift, gain = _lgg_from_tints(props.fx_shadow_tint, props.fx_highlight_tint, 1.0)
+            gamma, gain = _lgg_from_tints(props.fx_shadow_tint, props.fx_highlight_tint, 1.0)
         else:
-            lift, gain = (1.0, 1.0, 1.0), (1.0, 1.0, 1.0)
-        compat.safe_set_param(grade, "lift", ["Lift"], lift)
+            gamma, gain = (1.0, 1.0, 1.0), (1.0, 1.0, 1.0)
+        compat.safe_set_param(grade, "lift", ["Lift"], (1.0, 1.0, 1.0))
+        compat.safe_set_param(grade, "gamma", ["Gamma"], gamma)
         compat.safe_set_param(grade, "gain", ["Gain"], gain)
     vamt = nodes.get("BR_FxVigAmount")
     if vamt is not None:

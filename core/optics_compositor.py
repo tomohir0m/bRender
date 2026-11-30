@@ -456,6 +456,10 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
 def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     """Push Brender UI sliders live into the `Brender_Optics` node group."""
     stage = ensure_optics_chain(scene, context=context)
+    from . import exposure
+
+    if exposure.in_osd_mode(scene):
+        exposure.ensure_node(scene)
     # Toon style replaces the photographic optics entirely
     stage.mute = not bool(getattr(props, "optics_enabled", True)) or getattr(props, "render_style", "PHOTOREAL") == "TOON"
     ng = stage.node_tree
@@ -542,14 +546,14 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     comp = max(0.0, min(1.0, float(getattr(props, "cctv_compression", 0.0)))) if cctv_on else 0.0
     block_mix = nodes.get("BR_CompBlockMix")
     if block_mix is not None:
-        block_mix.inputs[0].default_value = comp * 0.35
+        block_mix.inputs[0].default_value = comp * 0.14  # subtle: strong blocking turns lights into mosaics
     band_mix = nodes.get("BR_CompBandMix")
     if band_mix is not None:
         band_mix.inputs[0].default_value = comp * 0.6
     comp_pix = nodes.get("BR_CompPixelate")
     if comp_pix is not None:
         res_scale = scene.render.resolution_y * scene.render.resolution_percentage / 100.0 / 1080.0
-        compat.safe_set_param(comp_pix, "pixel_size", ["Size"], max(2, int(round(8 * res_scale))))
+        compat.safe_set_param(comp_pix, "pixel_size", ["Size"], max(2, int(round(5 * res_scale))))
 
     # 9. Before / After compare split
     cmp_amt = nodes.get("BR_CompareAmount")

@@ -209,10 +209,10 @@ def _enum_outline_methods(self, context):
     return _cached_items(
         "outline",
         lambda ja: [
-            ("INVERTED_HULL", "反転ハル (軽い・ビューポート表示)" if ja else "Inverted Hull (fast, viewport)", ""),
+            ("INVERTED_HULL", "反転ハル (軽い・ビューポートに表示)" if ja else "Inverted Hull (fast, viewport)", ""),
             ("LINE_ART", "Line Art (きれいな線・やや重い)" if ja else "Line Art (clean lines, heavier)", ""),
-            ("FREESTYLE", "Freestyle (最高品質・レンダーのみ)" if ja else "Freestyle (best quality, render only)", ""),
-            ("COMPOSITOR", "コンポジター (深度・法線から検出)" if ja else "Compositor (depth / normal edges)", ""),
+            ("FREESTYLE", "Freestyle (高品質・レンダー時のみ)" if ja else "Freestyle (best quality, render only)", ""),
+            ("COMPOSITOR", "コンポジット (奥行きと面の向きから検出)" if ja else "Compositor (depth / normal edges)", ""),
             ("NONE", "なし" if ja else "None", ""),
         ],
     )
@@ -420,6 +420,18 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         update=_on_cctv_update,
     )
     cctv_show_rec: BoolProperty(name="REC", default=True, update=_on_cctv_update)
+    cctv_show_speed: BoolProperty(
+        name="Speed",
+        default=False,
+        description="車速を表示 (カメラの移動量、または親オブジェクトの speed_kmh プロパティから) / Show vehicle speed",
+        update=_on_cctv_update,
+    )
+    cctv_speed_unit: EnumProperty(
+        name="Speed Unit",
+        items=[("KMH", "km/h", ""), ("MPH", "MPH", "")],
+        default="KMH",
+        update=_on_cctv_update,
+    )
     cctv_osd_size: FloatProperty(name="OSD Size", default=0.035, min=0.015, max=0.08, precision=3, update=_on_cctv_update)
     cctv_osd_background: FloatProperty(
         name="OSD Background", default=0.6, min=0.0, max=1.0, subtype="FACTOR", update=_on_cctv_update
@@ -654,9 +666,9 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     render_scale: EnumProperty(
         name="Render Scale",
         items=[
-            ("25", "25% (超高速テスト)", "Quarter resolution draft"),
-            ("50", "50% (プレビュー)", "Half resolution preview"),
-            ("100", "100% (本番解像度)", "Full resolution"),
+            ("25", "25% (下書き)", "Quarter resolution draft"),
+            ("50", "50% (確認用)", "Half resolution preview"),
+            ("100", "100% (本番)", "Full resolution"),
         ],
         default="100",
         update=_on_output_update,
@@ -664,9 +676,9 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     quality_tier: EnumProperty(
         name="Quality Tier",
         items=[
-            ("PREVIEW", "高速テスト (64 spp)", "Fast lookdev"),
-            ("PRODUCTION", "本番リアル (256 spp)", "High quality balanced"),
-            ("CINEMA_ULTRA", "究極シネマ (512 spp)", "Maximum physical fidelity"),
+            ("PREVIEW", "プレビュー / Preview (64 spp)", "確認用の速い設定 / Fast look-development"),
+            ("PRODUCTION", "標準 / Standard (256 spp)", "画質と速度のバランス / Balanced final quality"),
+            ("CINEMA_ULTRA", "最高品質 / Best (512 spp)", "時間をかけて最高の画質 / Maximum quality, slowest"),
         ],
         default="PRODUCTION",
         update=_on_output_update,
@@ -678,9 +690,9 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     video_format: EnumProperty(
         name="Video Format",
         items=[
-            ("MP4_HIGH", "MP4 (H.264 高画質)", "High-bitrate H.264 MP4"),
-            ("PRORES_HQ", "MOV (ProRes 編集用)", "ProRes QuickTime"),
-            ("PNG_SEQ", "PNG 16-bit 連番 (劣化ゼロ)", "Lossless 16-bit PNG sequence"),
+            ("MP4_HIGH", "MP4 (H.264)", "High-bitrate H.264 MP4"),
+            ("PRORES_HQ", "MOV (ProRes・編集用)", "ProRes QuickTime"),
+            ("PNG_SEQ", "PNG 連番 (16-bit・無劣化)", "Lossless 16-bit PNG sequence"),
         ],
         default="MP4_HIGH",
     )

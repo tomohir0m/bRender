@@ -108,7 +108,11 @@ class BRENDER_PT_cctv(_BrenderSubPanel, bpy.types.Panel):
         sub.prop(props, "cctv_date_format", text=tr("cctv_date_fmt", context))
         row = sub.row(align=True)
         row.prop(props, "cctv_show_rec", text="REC", toggle=True)
-        row.prop(props, "cctv_osd_size", text=tr("cctv_osd_size", context))
+        row.prop(props, "cctv_show_speed", text=tr("cctv_speed", context), toggle=True)
+        sub2 = row.row(align=True)
+        sub2.enabled = props.cctv_show_speed
+        sub2.prop(props, "cctv_speed_unit", text="")
+        sub.prop(props, "cctv_osd_size", text=tr("cctv_osd_size", context))
         sub.prop(props, "cctv_osd_background", text=tr("cctv_osd_bg", context))
         sub.label(text=tr("cctv_osd_note", context), icon="INFO")
 

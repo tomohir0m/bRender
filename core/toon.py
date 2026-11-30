@@ -57,15 +57,21 @@ def _new_socket(ng, name, in_out, stype, default=None):
 
 def ensure_toon_group() -> bpy.types.NodeTree:
     ng = bpy.data.node_groups.get(TOON_GROUP_NAME)
-    if ng is not None and ng.bl_idname == "ShaderNodeTree" and "BR_ToonRamp" in ng.nodes:
+    if ng is not None and ng.bl_idname == "ShaderNodeTree" and "BR_ToonAlphaMix" in ng.nodes:
         return ng
     if ng is None:
         ng = bpy.data.node_groups.new(TOON_GROUP_NAME, "ShaderNodeTree")
     ng.nodes.clear()
+    # Keep existing sockets (materials stay linked when an older group is upgraded); add missing ones
+    existing = set()
     if hasattr(ng, "interface"):
-        ng.interface.clear()
-    _new_socket(ng, "Color", "INPUT", "NodeSocketColor", (0.8, 0.8, 0.8, 1.0))
-    _new_socket(ng, "Shader", "OUTPUT", "NodeSocketShader")
+        existing = {(it.in_out, it.name) for it in ng.interface.items_tree if getattr(it, "item_type", "") == "SOCKET"}
+    if ("INPUT", "Color") not in existing:
+        _new_socket(ng, "Color", "INPUT", "NodeSocketColor", (0.8, 0.8, 0.8, 1.0))
+    if ("INPUT", "Alpha") not in existing:
+        _new_socket(ng, "Alpha", "INPUT", "NodeSocketFloat", 1.0)
+    if ("OUTPUT", "Shader") not in existing:
+        _new_socket(ng, "Shader", "OUTPUT", "NodeSocketShader")
 
     n, l = ng.nodes, ng.links
     g_in = n.new("NodeGroupInput")
@@ -157,7 +163,17 @@ def ensure_toon_group() -> bpy.types.NodeTree:
     emit.location = (640, 0)
     emit.inputs["Strength"].default_value = 1.0
     l.new(rm_out, emit.inputs["Color"])
-    l.new(emit.outputs[0], g_out.inputs["Shader"])
+
+    # Keep the original material's alpha (leaf cards, decals, fences) so cut-outs stay cut out
+    transp = n.new("ShaderNodeBsdfTransparent")
+    transp.location = (640, -160)
+    amix = n.new("ShaderNodeMixShader")
+    amix.name = "BR_ToonAlphaMix"
+    amix.location = (800, 0)
+    l.new(g_in.outputs["Alpha"], amix.inputs["Fac"])
+    l.new(transp.outputs[0], amix.inputs[1])
+    l.new(emit.outputs[0], amix.inputs[2])
+    l.new(amix.outputs[0], g_out.inputs["Shader"])
     return ng
 
 
@@ -194,6 +210,9 @@ def sync_toon_shader(props) -> None:
                 lo.color = tones[i]
                 hi = cr.elements.new(min(1.0, t + soft))
                 hi.color = tones[i + 1]
+    spec_cut = nodes.get("BR_SpecCut")
+    if spec_cut is not None:
+        spec_cut.inputs[1].default_value = 0.82  # only true glints, not whole rough surfaces
     spec = nodes.get("BR_SpecAmount")
     if spec is not None:
         spec.inputs[1].default_value = float(props.toon_specular)
@@ -237,6 +256,75 @@ def _default_material() -> bpy.types.Material:
     return mat
 
 
+def _fallback_color_socket(nt, node):
+    """Colour for nodes without a Base Color input (node groups, custom shaders): first linked
+    colour input, else the material's diffuse / albedo image texture."""
+    for sock in getattr(node, "inputs", []):
+        if sock.type == "RGBA" and sock.is_linked:
+            return sock.links[0].from_socket
+    best = None
+    for nd in nt.nodes:
+        if nd.type != "TEX_IMAGE" or nd.image is None:
+            continue
+        key = (nd.image.name + nd.name + nd.label).lower()
+        if any(k in key for k in ("diff", "albedo", "col", "base")):
+            return nd.outputs["Color"]
+        if best is None and nd.image.colorspace_settings.name.lower().startswith("srgb"):
+            best = nd.outputs["Color"]
+    return best
+
+
+def _upstream_principled(node, depth: int = 0):
+    """First Principled BSDF feeding `node` (through mix / add shaders)."""
+    if node is None or depth > 6:
+        return None
+    if node.type == "BSDF_PRINCIPLED":
+        return node
+    for sock in getattr(node, "inputs", []):
+        if sock.is_linked and sock.type == "SHADER":
+            found = _upstream_principled(sock.links[0].from_node, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _resolve_color_and_alpha(nt, src_node):
+    """Return (node holding the base colour, alpha socket to link or None, constant alpha).
+
+    Handles plain BSDFs and the common foliage setup `Mix Shader(fac=alpha, Transparent, surface)`
+    (e.g. Poly Haven trees), where the colour lives in a Principled BSDF further upstream."""
+    color_node = src_node
+    alpha_link, alpha_value = None, 1.0
+    if src_node.type in ("MIX_SHADER", "ADD_SHADER"):
+        color_node = _upstream_principled(src_node) or src_node
+    if src_node.type == "MIX_SHADER":
+        fac = src_node.inputs[0]
+        s1, s2 = src_node.inputs[1], src_node.inputs[2]
+        t1 = s1.is_linked and s1.links[0].from_node.type == "BSDF_TRANSPARENT"
+        t2 = s2.is_linked and s2.links[0].from_node.type == "BSDF_TRANSPARENT"
+        if t1 or t2:
+            if fac.is_linked:
+                src = fac.links[0].from_socket
+                if t1:  # fac = opacity
+                    alpha_link = src
+                else:  # fac = transparency -> 1 - fac
+                    inv = nt.nodes.new("ShaderNodeMath")
+                    inv.operation = "SUBTRACT"
+                    inv.name = TOON_NODE_NAME + "_AlphaInv"
+                    inv.inputs[0].default_value = 1.0
+                    nt.links.new(src, inv.inputs[1])
+                    alpha_link = inv.outputs[0]
+            else:
+                alpha_value = float(fac.default_value) if t1 else 1.0 - float(fac.default_value)
+            return color_node, alpha_link, alpha_value
+    alpha = color_node.inputs.get("Alpha") if hasattr(color_node, "inputs") else None
+    if alpha is not None and alpha.is_linked:
+        alpha_link = alpha.links[0].from_socket
+    elif alpha is not None and alpha.type == "VALUE":
+        alpha_value = float(alpha.default_value)
+    return color_node, alpha_link, alpha_value
+
+
 def inject_toon(objects) -> int:
     ng = ensure_toon_group()
     done = set()
@@ -273,11 +361,18 @@ def inject_toon(objects) -> int:
             grp.label = "bRender Toon"
             grp.node_tree = ng
             grp.location = (out.location.x - 220, out.location.y + 160)
-            col_sock, col_default = _base_color_source(src_node)
+            color_node, alpha_link, alpha_value = _resolve_color_and_alpha(nt, src_node)
+            col_sock, col_default = _base_color_source(color_node)
+            if col_sock is None:
+                col_sock = _fallback_color_socket(nt, color_node)
             if col_sock is not None:
                 nt.links.new(col_sock, grp.inputs["Color"])
             elif col_default is not None:
                 grp.inputs["Color"].default_value = col_default
+            if alpha_link is not None:
+                nt.links.new(alpha_link, grp.inputs["Alpha"])
+            else:
+                grp.inputs["Alpha"].default_value = alpha_value
             nt.links.new(grp.outputs["Shader"], out.inputs["Surface"])
             mat[TOON_ORIG_KEY] = {"node": src_node.name, "output": src_index}
             done.add(mat)
@@ -301,6 +396,9 @@ def remove_toon_materials() -> int:
             if src is not None and idx < len(src.outputs):
                 nt.links.new(src.outputs[idx], out.inputs["Surface"])
         nt.nodes.remove(grp)
+        inv = nt.nodes.get(TOON_NODE_NAME + "_AlphaInv")
+        if inv is not None:
+            nt.nodes.remove(inv)
         if TOON_ORIG_KEY in mat:
             del mat[TOON_ORIG_KEY]
         restored += 1
@@ -370,10 +468,75 @@ def _clear_inverted_hull(scene) -> None:
                     mats.pop(index=i)
 
 
+def _uses_alpha(obj) -> bool:
+    """True when any material cuts out geometry with alpha (foliage cards, fences...)."""
+    for slot in obj.material_slots:
+        mat = slot.material
+        if mat is None or not getattr(mat, "use_nodes", False) or mat.node_tree is None:
+            continue
+        grp = mat.node_tree.nodes.get(TOON_NODE_NAME)
+        if grp is not None:
+            a = grp.inputs.get("Alpha")
+            if a is not None and (a.is_linked or a.default_value < 0.999):
+                return True  # transparency carried into the toon shader (incl. node-group materials)
+        for nd in mat.node_tree.nodes:
+            if nd.type == "BSDF_TRANSPARENT" and nd.outputs[0].is_linked:
+                return True
+            a = nd.inputs.get("Alpha") if nd.type == "BSDF_PRINCIPLED" else None
+            if a is not None and (a.is_linked or a.default_value < 0.999):
+                return True
+    return False
+
+
+def _skip_outline(obj, cam_pos) -> bool:
+    """Objects that must not get a hull: volume-only boxes, wire/bounds helpers, and anything that
+    encloses the camera (sky domes, haze boxes) — the camera would sit inside the outline shell."""
+    if obj.display_type in ("WIRE", "BOUNDS"):
+        return True
+    has_surface = False
+    for slot in obj.material_slots:
+        mat = slot.material
+        if mat is None or mat.name == OUTLINE_MAT_NAME:
+            continue
+        nt = mat.node_tree if getattr(mat, "use_nodes", False) else None
+        out = _active_output(nt) if nt is not None else None
+        if out is None or out.inputs["Surface"].is_linked:
+            has_surface = True
+    if obj.material_slots and not has_surface:
+        return True
+    if cam_pos is not None:
+        from mathutils import Vector
+
+        corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        lo = Vector((min(c.x for c in corners), min(c.y for c in corners), min(c.z for c in corners)))
+        hi = Vector((max(c.x for c in corners), max(c.y for c in corners), max(c.z for c in corners)))
+        if all(lo[i] <= cam_pos[i] <= hi[i] for i in range(3)):
+            return True
+    return False
+
+
+def _hull_thickness(obj, cam_pos, width_factor: float) -> float:
+    """Outline shell thickness from the object's distance to the camera -> roughly constant line width
+    on screen (a scene-size based width made huge shells in large outdoor scenes)."""
+    from mathutils import Vector
+
+    if cam_pos is None:
+        return 0.01 * width_factor
+    corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    center = sum(corners, Vector()) / 8.0
+    half_diag = max((c - center).length for c in corners)
+    dist = max(1.0, (center - cam_pos).length - half_diag)
+    return max(0.002, min(0.12, 0.0022 * dist * width_factor))
+
+
 def _apply_inverted_hull(scene, props) -> None:
     mat = _ensure_outline_material(props.toon_outline_color)
-    width = 0.004 * _scene_scale(scene) * float(props.toon_outline_width)
+    cam_pos = scene.camera.matrix_world.translation if scene.camera is not None else None
     for obj in target_objects(scene):
+        if _uses_alpha(obj):
+            continue  # an inflated shell around leaf cards renders as solid black blobs
+        if _skip_outline(obj, cam_pos):
+            continue
         mats = obj.data.materials
         if mat.name not in [m.name for m in mats if m is not None]:
             if len(mats) == 0:
@@ -384,7 +547,7 @@ def _apply_inverted_hull(scene, props) -> None:
         mod = obj.modifiers.get(OUTLINE_MOD_NAME)
         if mod is None:
             mod = obj.modifiers.new(OUTLINE_MOD_NAME, "SOLIDIFY")
-        mod.thickness = width
+        mod.thickness = _hull_thickness(obj, cam_pos, float(props.toon_outline_width))
         mod.offset = 1.0
         mod.use_flip_normals = True
         mod.use_rim = False
@@ -515,11 +678,11 @@ def update_outline_style(scene, props) -> None:
     method = props.toon_outline_method
     if method == "INVERTED_HULL":
         _ensure_outline_material(props.toon_outline_color)
-        width = 0.004 * _scene_scale(scene) * float(props.toon_outline_width)
+        cam_pos = scene.camera.matrix_world.translation if scene.camera is not None else None
         for obj in scene.objects:
             mod = obj.modifiers.get(OUTLINE_MOD_NAME) if obj.type == "MESH" else None
             if mod is not None:
-                mod.thickness = width
+                mod.thickness = _hull_thickness(obj, cam_pos, float(props.toon_outline_width))
     elif method == "LINE_ART" and bpy.data.objects.get(LINEART_OBJ_NAME) is not None:
         _apply_lineart(scene, props, bpy.context)
     elif method == "FREESTYLE" and scene.get(FREESTYLE_FLAG_KEY):

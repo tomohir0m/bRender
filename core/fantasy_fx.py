@@ -40,10 +40,10 @@ class FxType:
 
 
 FX_TYPES: dict[str, FxType] = {
-    "FIREFLIES": FxType("FIREFLIES", "蛍・光の粒", "Fireflies", (0.75, 1.0, 0.35), 8.0, "SPHERE", 140, 0.010, 0.35, 0.18, 0.0, 0.0),
-    "MAGIC": FxType("MAGIC", "魔法のきらめき", "Magic Sparkles", (0.45, 0.8, 1.0), 10.0, "SPHERE", 380, 0.005, 0.25, 0.35, -0.04, 0.0),
-    "DUST": FxType("DUST", "舞うほこり (光の中で輝く)", "Dust Motes", (1.0, 0.95, 0.85), 0.0, "SPHERE", 900, 0.003, 0.12, 0.06, -0.005, 0.0),
-    "EMBERS": FxType("EMBERS", "火の粉 (上昇)", "Rising Embers", (1.0, 0.42, 0.08), 12.0, "SPHERE", 260, 0.005, 0.25, 0.5, -0.22, 0.0),
+    "FIREFLIES": FxType("FIREFLIES", "蛍 (光る粒)", "Fireflies", (0.75, 1.0, 0.35), 8.0, "SPHERE", 140, 0.010, 0.35, 0.18, 0.0, 0.0),
+    "MAGIC": FxType("MAGIC", "きらめき (青い光の粒)", "Sparkles (blue)", (0.45, 0.8, 1.0), 10.0, "SPHERE", 380, 0.005, 0.25, 0.35, -0.04, 0.0),
+    "DUST": FxType("DUST", "ほこり (光に浮かぶ粒)", "Dust", (1.0, 0.95, 0.85), 0.0, "SPHERE", 900, 0.003, 0.12, 0.06, -0.005, 0.0),
+    "EMBERS": FxType("EMBERS", "火の粉 (上昇)", "Embers (rising)", (1.0, 0.42, 0.08), 12.0, "SPHERE", 260, 0.005, 0.25, 0.5, -0.22, 0.0),
     "SNOW": FxType("SNOW", "雪", "Snow", (1.0, 1.0, 1.0), 0.0, "SPHERE", 1400, 0.007, 0.08, 0.2, 0.16, 0.0),
     "PETALS": FxType("PETALS", "花びら", "Petals", (1.0, 0.68, 0.78), 0.0, "PETAL", 300, 0.012, 0.25, 0.15, 0.1, 1.6),
 }
@@ -74,9 +74,13 @@ def _instance_object(fx: FxType, col) -> bpy.types.Object:
         faces = [(0, i + 1, (i + 1) % seg + 1) for i in range(seg)]
         mesh.from_pydata(verts, [], faces)
     else:
-        verts = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
-        faces = [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)]
-        mesh.from_pydata(verts, [], faces)
+        # Smooth little sphere (an octahedron reads as a square diamond when a particle is close)
+        import bmesh
+
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.0)
+        bm.to_mesh(mesh)
+        bm.free()
     mesh.update()
     for poly in mesh.polygons:
         poly.use_smooth = True

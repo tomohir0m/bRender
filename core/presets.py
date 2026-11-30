@@ -37,15 +37,16 @@ class CameraProfile:
     lofi_sensor: float = 0.0  # 0 = clean cinema/studio, 0.5-1.0 = rough real dashcam/bodycam ISP texture
     desc_en: str = ""
     projection: str = "PERSP"  # "PERSP" or "FISHEYE" (Cycles panoramic)
-    cctv: bool = False  # enables the security-camera effects panel defaults
+    cctv: bool = False  # enables the recorder (CCTV / dashcam) effects panel defaults
+    recorder: str = ""  # "CCTV" or "DASHCAM": picks OSD layout defaults
 
 
 CAMERA_PROFILES: dict[str, CameraProfile] = {
     "HASSELBLAD_X2D_90": CameraProfile(
         id="HASSELBLAD_X2D_90",
-        name_ja="Hasselblad X2D + 90mm (物撮り最高峰)",
+        name_ja="Hasselblad X2D + 90mm (中判・物撮り向け)",
         name_en="Hasselblad X2D + 90mm (Product Studio)",
-        desc_ja="中判43.8mmセンサーの圧倒的階調と自然なボケ。プロダクト・物撮りに最適",
+        desc_ja="中判 43.8mm センサー。階調が豊かでボケが自然。商品・物撮り向け",
         sensor_width_mm=43.8,
         focal_length_mm=90.0,
         fstop=8.0,
@@ -69,9 +70,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "IPHONE_16_PRO": CameraProfile(
         id="IPHONE_16_PRO",
-        name_ja="iPhone 16 Pro (24mm スマホ実写)",
+        name_ja="iPhone 16 Pro (スマートフォン 24mm)",
         name_en="iPhone 16 Pro (24mm Smartphone)",
-        desc_ja="小センサーの深いピント・広角歪み・CMOSローリングシャッター・スマホ手持ち感",
+        desc_ja="小型センサー。ピントが深く、広角の歪みとローリングシャッターあり。手持ちのスマホ撮影向け",
         sensor_width_mm=9.8,
         focal_length_mm=6.76,  # ~24mm full-frame equivalent
         fstop=1.78,
@@ -95,9 +96,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "SONY_FX3_35": CameraProfile(
         id="SONY_FX3_35",
-        name_ja="Sony FX3 + 35mm f/1.4 GM (現代シネマ)",
+        name_ja="Sony FX3 + 35mm f/1.4 (フルサイズ・汎用)",
         name_en="Sony FX3 + 35mm f/1.4 GM (Modern Cinema)",
-        desc_ja="フルサイズ35mmの立体感と滑らかなボケ。屋外・日常・映像全般の万能機",
+        desc_ja="フルサイズ 35mm。ボケが滑らかで、屋外・日常・映像全般に使える汎用設定",
         sensor_width_mm=36.0,
         focal_length_mm=35.0,
         fstop=1.8,
@@ -121,9 +122,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "ARRI_ANAMORPHIC": CameraProfile(
         id="ARRI_ANAMORPHIC",
-        name_ja="ARRI Alexa + 40mm Anamorphic (劇場映画)",
+        name_ja="ARRI Alexa + 40mm アナモルフィック (映画)",
         name_en="ARRI Alexa + 40mm Anamorphic (Feature Film)",
-        desc_ja="縦長楕円ボケ・赤橙ハレーション・ブラックミスト拡散。ファンタジー＆大作映画向け",
+        desc_ja="アナモルフィックレンズ。ボケが縦長の楕円になり、ハレーションとにじみが強め。映画風の映像向け",
         sensor_width_mm=36.7,
         focal_length_mm=40.0,
         fstop=2.0,
@@ -147,9 +148,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "LEICA_M11_50": CameraProfile(
         id="LEICA_M11_50",
-        name_ja="Leica M11 + 50mm f/1.4 (立体スナップ)",
+        name_ja="Leica M11 + 50mm f/1.4 (スナップ)",
         name_en="Leica M11 + 50mm f/1.4 (Editorial Snap)",
-        desc_ja="空気を切り取るようなマイクロコントラストと自然な周辺減光",
+        desc_ja="50mm 標準レンズ。コントラストがはっきりし、周辺減光が自然。スナップ・人物向け",
         sensor_width_mm=36.0,
         focal_length_mm=50.0,
         fstop=1.6,
@@ -173,9 +174,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "KODAK_VISION3_500T": CameraProfile(
         id="KODAK_VISION3_500T",
-        name_ja="Kodak Vision3 500T (35mm フィルム)",
+        name_ja="Kodak Vision3 500T (35mm 映画フィルム)",
         name_en="Kodak Vision3 500T (35mm Cinema Film)",
-        desc_ja="本物のフィルム特有の強い赤橙ハレーションと有機的な暗部グレイン",
+        desc_ja="映画用フィルムの再現。赤橙のハレーションと暗部の粒状感が強め",
         sensor_width_mm=24.89,
         focal_length_mm=35.0,
         fstop=2.0,
@@ -200,9 +201,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "DASHCAM_WIDE_140": CameraProfile(
         id="DASHCAM_WIDE_140",
-        name_ja="ドライブレコーダー (広角・荒画質実写)",
+        name_ja="ドライブレコーダー (超広角)",
         name_en="Dashcam 140° Wide (Lo-Fi CMOS Real)",
-        desc_ja="小型CMOS特有の荒い高ISO粒状・広角歪み・色収差・強ハレーション・ISP輪郭強調で実録映像感を再現",
+        desc_ja="小型センサーの超広角。ノイズ・歪み・色収差・輪郭強調が強く、日時と車速を表示",
         sensor_width_mm=6.4,
         focal_length_mm=2.9,  # ~16mm equiv ultra-wide dashcam FOV
         fstop=2.0,
@@ -224,12 +225,14 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
         default_shake="CAR_DASHCAM",
         default_res="FHD_1080",
         lofi_sensor=0.68,
+        cctv=True,
+        recorder="DASHCAM",
     ),
     "GOPRO_HERO_WIDE": CameraProfile(
         id="GOPRO_HERO_WIDE",
-        name_ja="GoPro HERO (アクションカム・超広角)",
+        name_ja="GoPro HERO (アクションカメラ)",
         name_en="GoPro HERO (Action Cam Ultra-Wide)",
-        desc_ja="1/1.9型センサーの超広角・強い樽型歪み・パンフォーカス。疾走・POV・スポーツ向け",
+        desc_ja="1/1.9型センサーの超広角。樽型の歪みが強く、全体にピントが合う。主観・スポーツ向け",
         desc_en="Ultra-wide 1/1.9in sensor, strong barrel distortion, deep focus. POV / sports",
         sensor_width_mm=6.17,
         focal_length_mm=2.92,
@@ -255,9 +258,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "DJI_DRONE_24": CameraProfile(
         id="DJI_DRONE_24",
-        name_ja="ドローン空撮 (4/3型・24mm ジンバル)",
+        name_ja="ドローン (4/3型センサー・24mm 相当)",
         name_en="Aerial Drone (4/3 Sensor · 24mm Gimbal)",
-        desc_ja="4/3型センサーの空撮カメラ。ジンバルで滑らかに浮遊する揺れと澄んだ空気感",
+        desc_ja="4/3型センサーの空撮カメラ。ジンバルによる滑らかでゆっくりした揺れ",
         desc_en="4/3 aerial camera with smooth gimbal float and clear atmosphere",
         sensor_width_mm=17.3,
         focal_length_mm=12.3,
@@ -282,9 +285,9 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
     ),
     "CCTV_SECURITY": CameraProfile(
         id="CCTV_SECURITY",
-        name_ja="防犯カメラ (CCTV・固定広角)",
+        name_ja="防犯カメラ (固定・広角)",
         name_en="Security Camera (CCTV Fixed Wide)",
-        desc_ja="天井固定の広角監視カメラ。低ビットレート風の荒さ・強い歪み・高ISOノイズ",
+        desc_ja="固定設置の広角監視カメラ。画質が粗く、歪みとノイズが強め。日時とカメラ名を表示",
         desc_en="Ceiling-mounted wide surveillance camera: low-bitrate roughness, heavy distortion, high-ISO noise",
         sensor_width_mm=5.6,
         focal_length_mm=2.8,
@@ -308,12 +311,13 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
         default_res="FHD_1080",
         lofi_sensor=0.85,
         cctv=True,
+        recorder="CCTV",
     ),
     "CCTV_DOME_FISHEYE": CameraProfile(
         id="CCTV_DOME_FISHEYE",
-        name_ja="防犯カメラ (天井ドーム・魚眼)",
+        name_ja="防犯カメラ (天井・魚眼)",
         name_en="Security Camera (Ceiling Dome Fisheye)",
-        desc_ja="天井設置の 180° 魚眼ドームカメラ。部屋全体を円形に写す監視映像 (Cycles 専用)",
+        desc_ja="天井設置の 180° 魚眼カメラ。部屋全体を円形に写す (Cycles 専用)",
         desc_en="Ceiling-mounted 180° fisheye dome camera covering the whole room (Cycles only)",
         sensor_width_mm=5.6,
         focal_length_mm=1.6,
@@ -338,6 +342,7 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
         lofi_sensor=0.85,
         projection="FISHEYE",
         cctv=True,
+        recorder="CCTV",
     ),
 }
 
@@ -353,13 +358,13 @@ class ResolutionPreset:
 
 RESOLUTION_PRESETS: dict[str, ResolutionPreset] = {
     "UHD_4K": ResolutionPreset("UHD_4K", "4K UHD (3840×2160 · 16:9)", "4K UHD (3840x2160 · 16:9)", 3840, 2160),
-    "DCI_4K": ResolutionPreset("DCI_4K", "4K DCI 映画 (4096×2160)", "4K DCI Cinema (4096x2160)", 4096, 2160),
-    "CINEMA_239": ResolutionPreset("CINEMA_239", "シネマスコープ (3840×1608 · 2.39:1)", "Cinemascope (3840x1608 · 2.39:1)", 3840, 1608),
+    "DCI_4K": ResolutionPreset("DCI_4K", "4K DCI (4096×2160)", "4K DCI Cinema (4096x2160)", 4096, 2160),
+    "CINEMA_239": ResolutionPreset("CINEMA_239", "シネマスコープ 2.39:1 (3840×1608)", "Cinemascope (3840x1608 · 2.39:1)", 3840, 1608),
     "QHD_2K": ResolutionPreset("QHD_2K", "2K QHD (2560×1440 · 16:9)", "2K QHD (2560x1440 · 16:9)", 2560, 1440),
     "FHD_1080": ResolutionPreset("FHD_1080", "フルHD (1920×1080 · 16:9)", "Full HD (1920x1080 · 16:9)", 1920, 1080),
-    "VERTICAL_9_16": ResolutionPreset("VERTICAL_9_16", "縦動画 9:16 (1080×1920 · Reels/Shorts)", "Vertical 9:16 (1080x1920 · Reels)", 1080, 1920),
-    "SQUARE_1_1": ResolutionPreset("SQUARE_1_1", "正方形 1:1 (2048×2048 · 物撮り)", "Square 1:1 (2048x2048 · Product)", 2048, 2048),
-    "PORTRAIT_4_5": ResolutionPreset("PORTRAIT_4_5", "縦長 4:5 (2160×2700 · ポスター)", "Portrait 4:5 (2160x2700 · Editorial)", 2160, 2700),
+    "VERTICAL_9_16": ResolutionPreset("VERTICAL_9_16", "縦動画 9:16 (1080×1920)", "Vertical 9:16 (1080x1920 · Reels)", 1080, 1920),
+    "SQUARE_1_1": ResolutionPreset("SQUARE_1_1", "正方形 1:1 (2048×2048)", "Square 1:1 (2048x2048 · Product)", 2048, 2048),
+    "PORTRAIT_4_5": ResolutionPreset("PORTRAIT_4_5", "縦長 4:5 (2160×2700)", "Portrait 4:5 (2160x2700 · Editorial)", 2160, 2700),
 }
 
 
@@ -375,14 +380,14 @@ class HandheldPreset:
 
 
 HANDHELD_PRESETS: dict[str, HandheldPreset] = {
-    "TRIPOD": HandheldPreset("TRIPOD", "三脚固定 (揺れなし)", "Locked Tripod", 0.0, 0.0, 0.0, 0.0),
-    "BREATH_ONLY": HandheldPreset("BREATH_ONLY", "静止手持ち (極微・呼吸のみ)", "Still Hold (Breathing Only)", 0.35, 0.12, 0.05, 0.0),
-    "SMARTPHONE": HandheldPreset("SMARTPHONE", "iPhone スマホ手持ち", "Smartphone Handheld", 0.45, 0.55, 0.65, 0.0),
-    "CINEMA_RIG": HandheldPreset("CINEMA_RIG", "シネマ手持ち (重量カメラ)", "Heavy Cinema Handheld", 0.55, 0.42, 0.12, 0.0),
-    "WALKING": HandheldPreset("WALKING", "歩き撮り (ステップ衝撃)", "Walking Handheld", 0.40, 0.50, 0.35, 0.72),
-    "CAR_DASHCAM": HandheldPreset("CAR_DASHCAM", "車載ドラレコ (路面微振動)", "Car Dashcam Vibration", 0.12, 0.18, 0.85, 0.28),
-    "ACTION_RUN": HandheldPreset("ACTION_RUN", "疾走・アクション", "Running / Action", 0.55, 0.85, 0.75, 1.0),
-    "DRONE_GIMBAL": HandheldPreset("DRONE_GIMBAL", "ドローン ジンバル (浮遊感)", "Drone Gimbal Float", 0.30, 0.22, 0.02, 0.0),
+    "TRIPOD": HandheldPreset("TRIPOD", "固定 (揺れなし)", "Locked (no shake)", 0.0, 0.0, 0.0, 0.0),
+    "BREATH_ONLY": HandheldPreset("BREATH_ONLY", "手持ち・静止 (呼吸の揺れのみ)", "Handheld, still (breathing only)", 0.35, 0.12, 0.05, 0.0),
+    "SMARTPHONE": HandheldPreset("SMARTPHONE", "スマートフォン手持ち", "Smartphone handheld", 0.45, 0.55, 0.65, 0.0),
+    "CINEMA_RIG": HandheldPreset("CINEMA_RIG", "手持ち・大型カメラ", "Handheld, heavy camera", 0.55, 0.42, 0.12, 0.0),
+    "WALKING": HandheldPreset("WALKING", "歩きながら撮影", "Walking", 0.40, 0.50, 0.35, 0.72),
+    "CAR_DASHCAM": HandheldPreset("CAR_DASHCAM", "車載 (路面の振動)", "In-car (road vibration)", 0.12, 0.18, 0.85, 0.28),
+    "ACTION_RUN": HandheldPreset("ACTION_RUN", "走りながら撮影", "Running", 0.55, 0.85, 0.75, 1.0),
+    "DRONE_GIMBAL": HandheldPreset("DRONE_GIMBAL", "ドローン (ジンバル)", "Drone (gimbal)", 0.30, 0.22, 0.02, 0.0),
 }
 
 
@@ -404,8 +409,8 @@ class SpacePreset:
 SPACE_PRESETS: dict[str, SpacePreset] = {
     "WINDOW_GOBO_SUN": SpacePreset(
         "WINDOW_GOBO_SUN",
-        "物撮り: 窓辺の自然光 (木漏れ日・漆喰壁)",
-        "Product: Natural Window Sun & Gobo",
+        "物撮り: 窓からの日差し (葉の影付き)",
+        "Product: Window Sunlight (leaf shadows)",
         0.05,
         5750.0,
         3.2,
@@ -417,8 +422,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "STUDIO_CLEAN": SpacePreset(
         "STUDIO_CLEAN",
-        "物撮り: クリーンスタジオ (白/ソフトボックス)",
-        "Product: Clean Studio Softbox",
+        "物撮り: 白背景スタジオ",
+        "Product: White Studio",
         0.0,
         5600.0,
         320.0,
@@ -430,8 +435,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "STUDIO_DRAMATIC": SpacePreset(
         "STUDIO_DRAMATIC",
-        "物撮り: ドラマチック暗背景 (エッジライト)",
-        "Product: Dramatic Dark Rim",
+        "物撮り: 黒背景スタジオ (輪郭を照らす光)",
+        "Product: Black Studio (rim light)",
         -0.35,
         5200.0,
         420.0,
@@ -443,8 +448,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "OUTDOOR_DAYLIGHT": SpacePreset(
         "OUTDOOR_DAYLIGHT",
-        "屋外: 物理晴天 (Nishita 大気散乱)",
-        "Outdoor: Physical Clear Sky",
+        "屋外: 晴れた昼",
+        "Outdoor: Clear Day",
         -1.6,
         5800.0,
         1.0,
@@ -456,8 +461,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "OUTDOOR_GOLDEN": SpacePreset(
         "OUTDOOR_GOLDEN",
-        "屋外: ゴールデンアワー (斜光・暖色空気)",
-        "Outdoor: Golden Hour Haze",
+        "屋外: 夕方 (低い太陽・薄い霞)",
+        "Outdoor: Late Afternoon (low sun, haze)",
         -0.8,
         3900.0,
         1.0,
@@ -469,8 +474,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "FANTASY_GODRAYS": SpacePreset(
         "FANTASY_GODRAYS",
-        "ファンタジー: 霧とゴッドレイ (神聖な光条)",
-        "Fantasy: Volumetric God-Rays",
+        "霧と光の筋 (ゴッドレイ)",
+        "Fog & Light Shafts",
         -0.4,
         4400.0,
         1.4,
@@ -482,8 +487,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "FANTASY_NIGHT_MIST": SpacePreset(
         "FANTASY_NIGHT_MIST",
-        "ファンタジー: 神秘の夜光と蒼霧",
-        "Fantasy: Bioluminescent Night Mist",
+        "夜・青い霧",
+        "Night with Blue Mist",
         0.35,
         7800.0,
         180.0,
@@ -495,8 +500,8 @@ SPACE_PRESETS: dict[str, SpacePreset] = {
     ),
     "HDRI_ENVIRONMENT": SpacePreset(
         "HDRI_ENVIRONMENT",
-        "HDRI: 実写環境マップ (任意の .hdr/.exr)",
-        "HDRI: Real Environment Map (.hdr/.exr)",
+        "HDRI 画像 (.hdr / .exr)",
+        "HDRI Image (.hdr / .exr)",
         0.0,
         6500.0,
         1.0,
@@ -576,6 +581,8 @@ EXPORTABLE_PROPS = [
     "cctv_ir_strength",
     "cctv_stutter",
     "cctv_compression",
+    "cctv_show_speed",
+    "cctv_speed_unit",
     "render_style",
     "toon_preset",
     "toon_steps",

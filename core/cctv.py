@@ -15,6 +15,8 @@ from datetime import datetime, timedelta
 import bpy
 from bpy.app.handlers import persistent
 
+from . import exposure
+
 OSD_FLAG_KEY = "brender_osd"
 IR_LIGHT_NAME = "Brender_IR_Illuminator"
 STUTTER_MOD_NAME = "BRENDER_STUTTER"
@@ -26,6 +28,54 @@ DATE_FORMATS = {
     "DMY": "%d-%m-%Y",
     "YMD_JP": "%Y/%m/%d",
 }
+
+
+# ---------------------------------------------------------------------------
+# Vehicle speed for dashcam OSD
+# ---------------------------------------------------------------------------
+SPEED_PROP = "speed_kmh"
+_SPEED_CACHE: dict[str, tuple[int, tuple[float, float, float], float]] = {}
+
+
+def _speed_from_fcurve(scene, frame):
+    """Exact speed from an animated `speed_kmh` custom property on the camera or any parent."""
+    from . import compat
+
+    obj = scene.camera
+    while obj is not None:
+        if SPEED_PROP in obj.keys():
+            fc = compat.find_fcurve(obj, f'["{SPEED_PROP}"]', 0)
+            if fc is not None:
+                return max(0.0, float(fc.evaluate(frame)))
+            return max(0.0, float(obj[SPEED_PROP]))
+        obj = obj.parent
+    return None
+
+
+def vehicle_speed_kmh(scene, frame=None):
+    """Speed shown in the dashcam OSD.
+
+    Uses an animated `speed_kmh` property when the camera rig provides one (exact for any frame),
+    otherwise the camera's world-space travel between consecutive frames (smoothed).
+    """
+    frame = scene.frame_current if frame is None else frame
+    kmh = _speed_from_fcurve(scene, frame)
+    if kmh is not None:
+        return kmh
+    cam = scene.camera
+    if cam is None:
+        return None
+    pos = tuple(cam.matrix_world.translation)
+    fps = scene.render.fps / max(1e-6, scene.render.fps_base)
+    prev = _SPEED_CACHE.get(scene.name)
+    value = prev[2] if prev else 0.0
+    if prev is not None and frame == prev[0] + 1:
+        d = sum((a - b) ** 2 for a, b in zip(pos, prev[1])) ** 0.5
+        raw = d * fps * 3.6
+        value = raw if prev[2] == 0.0 else prev[2] * 0.6 + raw * 0.4
+    if prev is None or frame != prev[0]:
+        _SPEED_CACHE[scene.name] = (frame, pos, value)
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +97,13 @@ def osd_text(scene: bpy.types.Scene, props, frame: int | None = None) -> str:
     stamp = _parse_start(props.cctv_start_time) + timedelta(seconds=math.floor(elapsed))
     date_fmt = DATE_FORMATS.get(props.cctv_date_format, DATE_FORMATS["YMD"])
     parts = [stamp.strftime(f"{date_fmt}  %H:%M:%S")]
+    if getattr(props, "cctv_show_speed", False):
+        kmh = vehicle_speed_kmh(scene, frame)
+        if kmh is not None:
+            if getattr(props, "cctv_speed_unit", "KMH") == "MPH":
+                parts.append(f"{int(round(kmh * 0.621371)):3d} MPH")
+            else:
+                parts.append(f"{int(round(kmh)):3d} km/h")
     if props.cctv_label.strip():
         parts.append(props.cctv_label.strip())
     if props.cctv_show_rec:
@@ -63,7 +120,12 @@ def apply_osd(scene: bpy.types.Scene, props) -> None:
             r.use_stamp = False
             r.use_stamp_note = False
             scene[OSD_FLAG_KEY] = False
+        exposure.leave_osd_mode(scene)
         return
+
+    # The stamp is drawn before the view transform: move exposure into the compositor so the
+    # OSD text is not darkened (see core/exposure.py)
+    exposure.enter_osd_mode(scene)
 
     r.use_stamp = True
     for attr in dir(r):
@@ -185,10 +247,11 @@ def sync_cctv(scene: bpy.types.Scene, props) -> None:
 
 
 def register_handlers() -> None:
-    if _on_frame_change not in bpy.app.handlers.frame_change_pre:
-        bpy.app.handlers.frame_change_pre.append(_on_frame_change)
+    # post: object transforms are already evaluated for the new frame (needed for the speed fallback)
+    if _on_frame_change not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(_on_frame_change)
 
 
 def unregister_handlers() -> None:
-    if _on_frame_change in bpy.app.handlers.frame_change_pre:
-        bpy.app.handlers.frame_change_pre.remove(_on_frame_change)
+    if _on_frame_change in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.remove(_on_frame_change)

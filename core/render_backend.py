@@ -15,7 +15,7 @@ from typing import Callable
 import bpy
 from bpy.app.handlers import persistent
 
-from . import compat
+from . import compat, exposure
 
 
 def _apply_style_view_transform(vs, props) -> None:
@@ -36,8 +36,8 @@ class RenderBackend(ABC):
 
 class CyclesPhysicalBackend(RenderBackend):
     id = "CYCLES_PHYSICAL"
-    name_ja = "Cycles 物理極限 (推奨)"
-    name_en = "Cycles Physical Ultra (Recommended)"
+    name_ja = "Cycles (高画質・推奨)"
+    name_en = "Cycles (high quality, recommended)"
 
     def apply(self, scene: bpy.types.Scene, props) -> None:
         compat.safe_set_enum(scene.render, "engine", ["CYCLES"])
@@ -121,7 +121,7 @@ class CyclesPhysicalBackend(RenderBackend):
             "look",
             [preferred_look, "AgX - Medium High Contrast", "AgX - Punchy", "None"],
         )
-        vs.exposure = float(getattr(props, "exposure_ev", 0.0))
+        exposure.set_static(scene, float(getattr(props, "exposure_ev", 0.0)))
         _apply_style_view_transform(vs, props)
 
         # Optional multi-pass export hook (Depth, Normal, Diffuse Color / Albedo, Mist) for future AI Refiner
@@ -134,8 +134,8 @@ class CyclesPhysicalBackend(RenderBackend):
 
 class EeveeNextBackend(RenderBackend):
     id = "EEVEE_NEXT"
-    name_ja = "EEVEE Next (超高速プレビュー)"
-    name_en = "EEVEE Next (Fast Realtime)"
+    name_ja = "EEVEE (高速)"
+    name_en = "EEVEE (fast)"
 
     def apply(self, scene: bpy.types.Scene, props) -> None:
         compat.safe_set_enum(scene.render, "engine", ["BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"])
@@ -152,7 +152,7 @@ class EeveeNextBackend(RenderBackend):
         vs = scene.view_settings
         compat.safe_set_enum(vs, "view_transform", ["AgX", "Filmic", "Standard"])
         compat.safe_set_enum(vs, "look", ["AgX - Medium High Contrast", "AgX - Punchy", "None"])
-        vs.exposure = float(getattr(props, "exposure_ev", 0.0))
+        exposure.set_static(scene, float(getattr(props, "exposure_ev", 0.0)))
         _apply_style_view_transform(vs, props)
 
 

@@ -8,7 +8,7 @@ import os
 import bpy
 from mathutils import Vector
 
-from . import compat
+from . import compat, exposure
 from .presets import SPACE_PRESETS
 
 RIG_COLLECTION_NAME = "Brender_Space_Rig"
@@ -895,9 +895,9 @@ def build_space_rig(scene: bpy.types.Scene, props, is_ja: bool = True) -> str:
 
 def set_exposure(scene: bpy.types.Scene, ev: float) -> None:
     """Set exposure; if an AE bake exists, shift its whole curve so the slider keeps working."""
-    fc = compat.find_fcurve(scene, "view_settings.exposure", 0)
+    fc = exposure.find_fcurve(scene)
     if fc is None:
-        scene.view_settings.exposure = ev
+        exposure.set_static(scene, ev)
         return
     base = float(scene.get(AE_BASE_KEY, ev))
     delta = ev - base
