@@ -15,6 +15,7 @@ from bpy.props import (
 
 from ..core import (
     camera_rig,
+    cctv,
     i18n,
     optics_compositor,
     output_pipeline,
@@ -123,6 +124,27 @@ def _on_space_live_update(self, context):
 
 
 @_with_guard
+def _on_cctv_update(self, context):
+    if context and context.scene:
+        cctv.sync_cctv(context.scene, self)
+        optics_compositor.sync_optics_from_props(context.scene, self, context=context)
+
+
+@_with_guard
+def _on_cctv_stutter_update(self, context):
+    if context and context.scene:
+        cctv.apply_stutter(context.scene, self)
+
+
+@_with_guard
+def _on_cctv_enabled_update(self, context):
+    if context and context.scene:
+        cctv.sync_cctv(context.scene, self)
+        cctv.apply_stutter(context.scene, self)
+        optics_compositor.sync_optics_from_props(context.scene, self, context=context)
+
+
+@_with_guard
 def _on_handheld_preset_change(self, context):
     hp = HANDHELD_PRESETS.get(self.handheld_preset)
     if hp is not None:
@@ -173,7 +195,7 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     focal_length: FloatProperty(
         name="Focal Length",
         default=35.0,
-        min=2.0,
+        min=1.0,
         max=300.0,
         step=50,
         precision=1,
@@ -233,6 +255,55 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         update=_on_camera_update,
     )
     color_look: StringProperty(name="Color Look", default="AgX - Medium High Contrast")
+    camera_projection: EnumProperty(
+        name="Projection",
+        items=[
+            ("PERSP", "Perspective", "Standard lens"),
+            ("FISHEYE", "Fisheye 180°", "Cycles panoramic fisheye"),
+        ],
+        default="PERSP",
+        update=_on_camera_update,
+    )
+
+    # Security camera (CCTV) effects
+    cctv_enabled: BoolProperty(name="CCTV Effects", default=False, update=_on_cctv_enabled_update)
+    cctv_osd: BoolProperty(name="OSD", default=True, update=_on_cctv_update)
+    cctv_label: StringProperty(name="Camera Label", default="CAM 01", update=_on_cctv_update)
+    cctv_start_time: StringProperty(
+        name="Start Time",
+        default="2026-01-01 23:14:05",
+        description="YYYY-MM-DD HH:MM:SS (1 フレーム目の時刻) / time at the first frame",
+        update=_on_cctv_update,
+    )
+    cctv_date_format: EnumProperty(
+        name="Date Format",
+        items=[
+            ("YMD", "2026-01-31", ""),
+            ("YMD_JP", "2026/01/31", ""),
+            ("MDY", "01/31/2026", ""),
+            ("DMY", "31-01-2026", ""),
+        ],
+        default="YMD",
+        update=_on_cctv_update,
+    )
+    cctv_show_rec: BoolProperty(name="REC", default=True, update=_on_cctv_update)
+    cctv_osd_size: FloatProperty(name="OSD Size", default=0.035, min=0.015, max=0.08, precision=3, update=_on_cctv_update)
+    cctv_osd_background: FloatProperty(
+        name="OSD Background", default=0.6, min=0.0, max=1.0, subtype="FACTOR", update=_on_cctv_update
+    )
+    cctv_ir_night: BoolProperty(name="IR Night", default=False, update=_on_cctv_update)
+    cctv_ir_strength: FloatProperty(name="IR Strength", default=1.0, min=0.0, max=10.0, precision=2, update=_on_cctv_update)
+    cctv_stutter: IntProperty(
+        name="Frame Stutter",
+        default=1,
+        min=1,
+        max=8,
+        description="n フレームごとに動きを止めて低 fps の録画機を再現 (1 = オフ) / Hold every n frames like a low-fps DVR (1 = off)",
+        update=_on_cctv_stutter_update,
+    )
+    cctv_compression: FloatProperty(
+        name="Compression", default=0.4, min=0.0, max=1.0, subtype="FACTOR", update=_on_cctv_update
+    )
 
     # 2. Space & Lighting
     space_preset: EnumProperty(name="Space Preset", items=_enum_spaces)

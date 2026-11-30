@@ -246,8 +246,29 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     l.new(vig_out, lofi_a)
     l.new(lofi_sharp.outputs[0], lofi_b)
 
+    # 6c. CCTV IR night mode (monochrome sensor with slight green phosphor tint)
+    ir_bw = n.new("CompositorNodeRGBToBW")
+    ir_bw.name = "BR_IRLuma"
+    ir_bw.location = (900, 420)
+    l.new(lofi_out, ir_bw.inputs[0])
+
+    ir_tint, ir_tfac, ir_ta, ir_tb, ir_tint_out = compat.create_color_mix_node(ng, "MULTIPLY", clamp=False)
+    ir_tint.name = "BR_IRTint"
+    ir_tint.location = (1060, 420)
+    ir_tfac.default_value = 1.0
+    ir_tb.default_value = (0.88, 1.0, 0.90, 1.0)
+    l.new(ir_bw.outputs[0], ir_ta)
+
+    ir_mix, ir_fac, ir_a, ir_b, ir_out = compat.create_color_mix_node(ng, "MIX", clamp=False)
+    ir_mix.name = "BR_IRMix"
+    ir_mix.location = (1000, 180)
+    ir_fac.default_value = 0.0
+    l.new(lofi_out, ir_a)
+    l.new(ir_tint_out, ir_b)
+    pre_grain = ir_out
+
     # 7. Luminance-Weighted Physical Film / CMOS Sensor Grain (stronger in shadows!)
-    grain_out_sock = lofi_out
+    grain_out_sock = pre_grain
     try:
         grain_source_sock = None
         if compat.blender_version() >= (5, 0, 0):
@@ -291,7 +312,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
         rgb2bw = n.new("CompositorNodeRGBToBW")
         rgb2bw.name = "BR_GrainLuma"
         rgb2bw.location = (540, -960)
-        l.new(lofi_out, rgb2bw.inputs[0])
+        l.new(pre_grain, rgb2bw.inputs[0])
 
         inv_math = n.new("CompositorNodeMath")
         inv_math.name = "BR_GrainShadowWeight"
@@ -313,11 +334,39 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
         grain_mix.name = "BR_GrainMix"
         grain_mix.location = (1040, 0)
         l.new(grain_scale.outputs[0], grain_fac)
-        l.new(lofi_out, grain_a)
+        l.new(pre_grain, grain_a)
         l.new(grain_source_sock, grain_b)
         grain_out_sock = grain_res
     except Exception:
-        grain_out_sock = lofi_out
+        grain_out_sock = pre_grain
+
+    # 7b. CCTV / low-bitrate compression (macro-blocking + shadow banding)
+    comp_pix = n.new("CompositorNodePixelate")
+    comp_pix.name = "BR_CompPixelate"
+    comp_pix.location = (1100, -420)
+    compat.safe_set_param(comp_pix, "pixel_size", ["Size"], 8)
+    l.new(grain_out_sock, comp_pix.inputs[0])
+
+    comp_block, comp_bfac, comp_ba, comp_bb, comp_block_out = compat.create_color_mix_node(ng, "MIX", clamp=False)
+    comp_block.name = "BR_CompBlockMix"
+    comp_block.location = (1260, -300)
+    comp_bfac.default_value = 0.0
+    l.new(grain_out_sock, comp_ba)
+    l.new(comp_pix.outputs[0], comp_bb)
+
+    comp_post = n.new("CompositorNodePosterize")
+    comp_post.name = "BR_CompPosterize"
+    comp_post.location = (1260, -520)
+    compat.safe_set_param(comp_post, None, ["Steps"], 24.0)
+    l.new(comp_block_out, comp_post.inputs[0])
+
+    comp_band, comp_nfac, comp_na, comp_nb, comp_out = compat.create_color_mix_node(ng, "MIX", clamp=False)
+    comp_band.name = "BR_CompBandMix"
+    comp_band.location = (1420, -300)
+    comp_nfac.default_value = 0.0
+    l.new(comp_block_out, comp_na)
+    l.new(comp_post.outputs[0], comp_nb)
+    grain_out_sock = comp_out
 
     # 8. Master Wet/Dry Realism Strength Mix
     master_mix, master_fac, master_a, master_b, master_out = compat.create_color_mix_node(ng, "MIX", clamp=False)
@@ -369,7 +418,7 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
     if ng is None or ng.bl_idname != "CompositorNodeTree":
         ng = bpy.data.node_groups.new(OPTICS_GROUP_NAME, "CompositorNodeTree")
         _rebuild_optics_nodegroup(ng)
-    elif any(name not in ng.nodes for name in ("BR_MasterMix", "BR_LoFiMix", "BR_CompareMix")):
+    elif any(name not in ng.nodes for name in ("BR_MasterMix", "BR_LoFiMix", "BR_CompareMix", "BR_IRMix", "BR_CompBandMix")):
         _rebuild_optics_nodegroup(ng)
 
     stage = tree.nodes.get(OPTICS_NODE_NAME)
@@ -485,6 +534,23 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     master_mix = nodes.get("BR_MasterMix")
     if master_mix is not None:
         master_mix.inputs[0].default_value = max(0.0, min(1.0, float(getattr(props, "optics_master", 1.0))))
+
+    # 7b. CCTV IR night mode & compression (only while CCTV effects are enabled)
+    cctv_on = bool(getattr(props, "cctv_enabled", False))
+    ir_mix = nodes.get("BR_IRMix")
+    if ir_mix is not None:
+        ir_mix.inputs[0].default_value = 1.0 if (cctv_on and getattr(props, "cctv_ir_night", False)) else 0.0
+    comp = max(0.0, min(1.0, float(getattr(props, "cctv_compression", 0.0)))) if cctv_on else 0.0
+    block_mix = nodes.get("BR_CompBlockMix")
+    if block_mix is not None:
+        block_mix.inputs[0].default_value = comp * 0.35
+    band_mix = nodes.get("BR_CompBandMix")
+    if band_mix is not None:
+        band_mix.inputs[0].default_value = comp * 0.6
+    comp_pix = nodes.get("BR_CompPixelate")
+    if comp_pix is not None:
+        res_scale = scene.render.resolution_y * scene.render.resolution_percentage / 100.0 / 1080.0
+        compat.safe_set_param(comp_pix, "pixel_size", ["Size"], max(2, int(round(8 * res_scale))))
 
     # 9. Before / After compare split
     cmp_amt = nodes.get("BR_CompareAmount")

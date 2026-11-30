@@ -10,6 +10,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from ..core import (
     camera_rig,
+    cctv,
     i18n,
     optics_compositor,
     output_pipeline,
@@ -278,6 +279,7 @@ def prepare_scene_for_render(context, is_video: bool) -> str:
     render_backend.ensure_gpu(scene, enabled=getattr(prefs, "auto_gpu", True))
     optics_compositor.sync_optics_from_props(scene, props, context=context)
     path = output_pipeline.prepare_render(scene, props, is_video=is_video)
+    cctv.sync_cctv(scene, props)
     render_backend.mark_render_started(scene)
     return path
 

@@ -36,6 +36,8 @@ class CameraProfile:
     default_res: str
     lofi_sensor: float = 0.0  # 0 = clean cinema/studio, 0.5-1.0 = rough real dashcam/bodycam ISP texture
     desc_en: str = ""
+    projection: str = "PERSP"  # "PERSP" or "FISHEYE" (Cycles panoramic)
+    cctv: bool = False  # enables the security-camera effects panel defaults
 
 
 CAMERA_PROFILES: dict[str, CameraProfile] = {
@@ -305,6 +307,37 @@ CAMERA_PROFILES: dict[str, CameraProfile] = {
         default_shake="TRIPOD",
         default_res="FHD_1080",
         lofi_sensor=0.85,
+        cctv=True,
+    ),
+    "CCTV_DOME_FISHEYE": CameraProfile(
+        id="CCTV_DOME_FISHEYE",
+        name_ja="防犯カメラ (天井ドーム・魚眼)",
+        name_en="Security Camera (Ceiling Dome Fisheye)",
+        desc_ja="天井設置の 180° 魚眼ドームカメラ。部屋全体を円形に写す監視映像 (Cycles 専用)",
+        desc_en="Ceiling-mounted 180° fisheye dome camera covering the whole room (Cycles only)",
+        sensor_width_mm=5.6,
+        focal_length_mm=1.6,
+        fstop=2.0,
+        aperture_blades=0,
+        aperture_ratio=1.0,
+        shutter_angle_deg=200.0,
+        rolling_shutter=True,
+        rolling_duration=0.22,
+        halation=0.28,
+        mist_bloom=0.36,
+        chromatic_aberration=0.35,
+        lens_distortion=0.0,
+        optical_softness=0.38,
+        vignette=0.20,
+        grain=0.70,
+        grain_size=1.30,
+        contrast=0.20,
+        color_look="AgX - Medium High Contrast",
+        default_shake="TRIPOD",
+        default_res="SQUARE_1_1",
+        lofi_sensor=0.85,
+        projection="FISHEYE",
+        cctv=True,
     ),
 }
 
@@ -530,6 +563,19 @@ EXPORTABLE_PROPS = [
     "output_dir",
     "output_name",
     "output_auto_version",
+    "camera_projection",
+    "cctv_enabled",
+    "cctv_osd",
+    "cctv_label",
+    "cctv_start_time",
+    "cctv_date_format",
+    "cctv_show_rec",
+    "cctv_osd_size",
+    "cctv_osd_background",
+    "cctv_ir_night",
+    "cctv_ir_strength",
+    "cctv_stutter",
+    "cctv_compression",
 ]
 
 

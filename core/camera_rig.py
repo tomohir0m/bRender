@@ -37,6 +37,17 @@ def sync_camera_from_props(scene: bpy.types.Scene, props) -> bpy.types.Object:
     cam_obj = ensure_active_camera(scene)
     cam = cam_obj.data
 
+    if getattr(props, "camera_projection", "PERSP") == "FISHEYE":
+        cam.type = "PANO"
+        if hasattr(cam, "panorama_type"):
+            compat.safe_set_enum(cam, "panorama_type", ["FISHEYE_EQUIDISTANT", "FISHEYE_EQUISOLID"])
+            cam.fisheye_fov = math.radians(180.0)
+        elif hasattr(cam, "cycles"):
+            compat.safe_set_enum(cam.cycles, "panorama_type", ["FISHEYE_EQUIDISTANT", "FISHEYE_EQUISOLID"])
+            cam.cycles.fisheye_fov = math.radians(180.0)
+    elif cam.type == "PANO":
+        cam.type = "PERSP"
+
     cam.sensor_fit = "HORIZONTAL"
     cam.sensor_width = float(props.sensor_width)
     cam.lens = float(props.focal_length)
@@ -73,6 +84,10 @@ def apply_camera_profile(scene: bpy.types.Scene, props, profile_id: str) -> None
     props.rolling_shutter = prof.rolling_shutter
     props.rolling_duration = prof.rolling_duration
     props.color_look = prof.color_look
+    props.camera_projection = prof.projection
+    props.cctv_enabled = prof.cctv
+    if prof.cctv:
+        props.cctv_osd = True
 
     # Sync optical look sliders to authentic camera/lens profile
     props.opt_halation = prof.halation

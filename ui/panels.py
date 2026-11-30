@@ -76,6 +76,45 @@ class BRENDER_PT_camera(_BrenderSubPanel, bpy.types.Panel):
             col.separator()
             col.prop(props, "shutter_angle", text=tr("cam_shutter", context))
             col.prop(props, "rolling_shutter", text=tr("cam_rolling", context))
+            col.prop(props, "camera_projection", text=tr("cam_projection", context))
+
+
+class BRENDER_PT_cctv(_BrenderSubPanel, bpy.types.Panel):
+    bl_idname = "BRENDER_PT_cctv"
+    bl_parent_id = "BRENDER_PT_camera"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw_header(self, context):
+        props = context.scene.brender
+        self.layout.prop(props, "cctv_enabled", text="")
+        self.layout.label(text=tr("sec_cctv", context), icon="VIEW_CAMERA")
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.brender
+        layout.enabled = props.cctv_enabled
+
+        col = layout.column(align=True)
+        col.prop(props, "cctv_osd", text=tr("cctv_osd", context))
+        sub = col.column(align=True)
+        sub.enabled = props.cctv_osd
+        sub.prop(props, "cctv_label", text=tr("cctv_label", context))
+        sub.prop(props, "cctv_start_time", text=tr("cctv_start", context))
+        sub.prop(props, "cctv_date_format", text=tr("cctv_date_fmt", context))
+        row = sub.row(align=True)
+        row.prop(props, "cctv_show_rec", text="REC", toggle=True)
+        row.prop(props, "cctv_osd_size", text=tr("cctv_osd_size", context))
+        sub.prop(props, "cctv_osd_background", text=tr("cctv_osd_bg", context))
+        sub.label(text=tr("cctv_osd_note", context), icon="INFO")
+
+        col = layout.column(align=True)
+        row = col.row(align=True)
+        row.prop(props, "cctv_ir_night", text=tr("cctv_ir", context), toggle=True, icon="LIGHT_SPOT")
+        sub = row.row(align=True)
+        sub.enabled = props.cctv_ir_night
+        sub.prop(props, "cctv_ir_strength", text="")
+        col.prop(props, "cctv_stutter", text=tr("cctv_stutter", context))
+        col.prop(props, "cctv_compression", text=tr("cctv_compression", context))
 
 
 class BRENDER_PT_space(_BrenderSubPanel, bpy.types.Panel):
@@ -307,6 +346,7 @@ class BRENDER_PT_queue(_BrenderSubPanel, bpy.types.Panel):
 CLASSES = (
     BRENDER_PT_main,
     BRENDER_PT_camera,
+    BRENDER_PT_cctv,
     BRENDER_PT_space,
     BRENDER_PT_optics,
     BRENDER_PT_surface,
