@@ -1,0 +1,391 @@
+"""bRender render-job protocol (`brender-job`, version 1).
+
+Embeds everything a render server needs into the .blend itself, so uploading one file is enough:
+which scene / cameras / frames to render, engine and quality settings, output format, the full
+bRender look, requirements and an asset report.
+
+Storage
+    The manifest is minified ASCII JSON wrapped in a self-describing frame and stored as the scene
+    custom property ``brender_job``::
+
+        BRJOB1:<len 8 hex>:<sha256 64 hex>:<json>:BRJOBEND
+
+    IDProperty strings are written to the .blend as one contiguous byte run, so a server can find
+    the frame by scanning the file bytes — no Blender needed (decompress first when the .blend was
+    saved with compression; see docs/render-job-protocol.md and docs/brender_job_reader.py).
+
+Worker side
+    ``blender -b job.blend --python-expr "import <pkg>.core.render_job as j; j.run_cli()" -- --task 0 --out DIR``
+    applies the job to the scene (``apply_job``) and renders the requested task / frame chunk.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import uuid
+from datetime import datetime, timezone
+
+import bpy
+
+PROTOCOL = "brender-job"
+VERSION = 1
+PROP_KEY = "brender_job"
+FRAME_HEAD = "BRJOB1"
+FRAME_TAIL = "BRJOBEND"
+_SKIP_IMAGE_TYPES = {"RENDER_RESULT", "COMPOSITING", "VIEWER"}
+
+
+# ---------------------------------------------------------------------------
+# Framing
+# ---------------------------------------------------------------------------
+def encode_frame(manifest: dict) -> str:
+    body = json.dumps(manifest, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+    raw = body.encode("ascii")
+    return f"{FRAME_HEAD}:{len(raw):08x}:{hashlib.sha256(raw).hexdigest()}:{body}:{FRAME_TAIL}"
+
+
+def decode_frame(text: str) -> dict:
+    head, length_hex, digest, rest = text.split(":", 3)
+    if head != FRAME_HEAD:
+        raise ValueError("not a brender-job frame")
+    length = int(length_hex, 16)
+    body = rest[:length]
+    if rest[length:] != ":" + FRAME_TAIL:
+        raise ValueError("frame length mismatch")
+    if hashlib.sha256(body.encode("ascii")).hexdigest() != digest:
+        raise ValueError("frame checksum mismatch")
+    return json.loads(body)
+
+
+# ---------------------------------------------------------------------------
+# Versions
+# ---------------------------------------------------------------------------
+def addon_version() -> str:
+    try:
+        from .. import bl_info
+
+        return ".".join(str(v) for v in bl_info["version"])
+    except Exception:
+        return "0.0.0"
+
+
+def blender_version() -> str:
+    return ".".join(str(v) for v in bpy.app.version[:3])
+
+
+# ---------------------------------------------------------------------------
+# Asset pre-flight
+# ---------------------------------------------------------------------------
+def _abs(path: str, lib=None) -> str:
+    return os.path.normpath(bpy.path.abspath(path, library=lib)) if path else ""
+
+
+def check_assets() -> dict:
+    """Report everything that would be missing on a render server."""
+    unpacked, missing = [], []
+    for img in bpy.data.images:
+        if img.type in _SKIP_IMAGE_TYPES or img.source not in {"FILE", "SEQUENCE", "MOVIE", "TILED"}:
+            continue
+        if img.packed_file is not None or img.packed_files:
+            continue
+        path = _abs(img.filepath, img.library)
+        (unpacked if os.path.exists(path) else missing).append(img.name)
+    fonts = [f.name for f in bpy.data.fonts if f.filepath != "<builtin>" and f.packed_file is None]
+    sounds = [s.name for s in bpy.data.sounds if s.packed_file is None]
+    libraries = [lib.name for lib in bpy.data.libraries if lib.packed_file is None]
+    caches = [c.name for c in bpy.data.cache_files]
+    volumes = [v.name for v in bpy.data.volumes if v.packed_file is None]
+    disk_caches = []
+    for obj in bpy.data.objects:
+        for mod in getattr(obj, "modifiers", []):
+            if mod.type == "FLUID" and getattr(mod, "fluid_type", "") == "DOMAIN":
+                disk_caches.append(f"{obj.name}:{mod.name}")
+    return {
+        "unpacked_images": sorted(unpacked),
+        "missing_images": sorted(missing),
+        "unpacked_fonts": sorted(fonts),
+        "unpacked_sounds": sorted(sounds),
+        "linked_libraries": sorted(libraries),
+        "cache_files": sorted(caches),
+        "unpacked_volumes": sorted(volumes),
+        "disk_caches": sorted(disk_caches),
+    }
+
+
+def blocking_issues(report: dict, tasks: list) -> list[str]:
+    """Problems that would make the server render wrong / fail (empty list = OK)."""
+    issues = []
+    if report["missing_images"]:
+        issues.append(f"missing images: {', '.join(report['missing_images'][:5])}")
+    for key in ("linked_libraries", "cache_files", "unpacked_volumes", "disk_caches"):
+        if report[key]:
+            issues.append(f"{key.replace('_', ' ')}: {', '.join(report[key][:5])}")
+    if not tasks:
+        issues.append("no render task (no camera)")
+    return issues
+
+
+def pack_resources() -> list:
+    """Pack external images / fonts / sounds. Returns the items packed so they can be restored."""
+    packed = []
+    for img in bpy.data.images:
+        if img.type in _SKIP_IMAGE_TYPES or img.source not in {"FILE", "TILED"} or img.library is not None:
+            continue
+        if img.packed_file is None and os.path.exists(_abs(img.filepath)):
+            try:
+                img.pack()
+                packed.append(img)
+            except RuntimeError:
+                pass
+    for coll in (bpy.data.fonts, bpy.data.sounds):
+        for item in coll:
+            if getattr(item, "filepath", "<builtin>") == "<builtin>" or item.packed_file is not None:
+                continue
+            if os.path.exists(_abs(item.filepath)):
+                try:
+                    item.pack()
+                    packed.append(item)
+                except RuntimeError:
+                    pass
+    return packed
+
+
+def restore_packing(items: list) -> None:
+    """Undo `pack_resources` on the open file without touching the original files on disk."""
+    for item in items:
+        try:
+            item.unpack(method="USE_ORIGINAL")
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Manifest
+# ---------------------------------------------------------------------------
+def _json_value(v):
+    if isinstance(v, float):
+        return round(v, 6)  # drop float32 noise (0.6499999761 -> 0.65)
+    if isinstance(v, (str, int, bool)) or v is None:
+        return v
+    try:
+        return [_json_value(x) for x in v]
+    except TypeError:
+        return str(v)
+
+
+def brender_snapshot(props) -> dict:
+    from .presets import EXPORTABLE_PROPS
+
+    return {k: _json_value(getattr(props, k)) for k in EXPORTABLE_PROPS if hasattr(props, k)}
+
+
+def collect_tasks(scene, props) -> list[dict]:
+    frames = [scene.frame_start, scene.frame_end, scene.frame_step]
+    tasks = []
+    if props.job_source == "QUEUE":
+        for it in props.queue:
+            if it.enabled and it.camera is not None:
+                tasks.append(_task(len(tasks), it.camera.name, "animation" if it.mode == "VIDEO" else "still", scene, frames))
+    elif scene.camera is not None:
+        tasks.append(_task(0, scene.camera.name, props.job_type.lower(), scene, frames))
+    return tasks
+
+
+def _task(i, cam_name, kind, scene, frames):
+    t = {"id": f"t{i + 1}", "camera": cam_name, "type": kind}
+    if kind == "still":
+        t["frame"] = scene.frame_current
+    else:
+        t["frames"] = list(frames)
+    return t
+
+
+def build_manifest(scene, props, asset_report: dict | None = None, packed: bool = False) -> dict:
+    r = scene.render
+    engine = r.engine
+    tasks = collect_tasks(scene, props)
+    samples = None
+    if engine == "CYCLES":
+        samples = int(scene.cycles.samples)
+    elif hasattr(scene, "eevee"):
+        samples = int(getattr(scene.eevee, "taa_render_samples", 0))
+    frames_total = sum(
+        (t["frames"][1] - t["frames"][0]) // max(1, t["frames"][2]) + 1 if t["type"] == "animation" else 1
+        for t in tasks
+    )
+    report = asset_report or check_assets()
+    vfmt = props.video_format
+    output = {
+        "image_format": "PNG",
+        "color_depth": "16" if vfmt == "PNG_SEQ" else "8",
+        "name_template": props.output_name,
+        "auto_version": bool(props.output_auto_version),
+        "video": None if vfmt == "PNG_SEQ" else {
+            "preset": vfmt,
+            "container": "mov" if vfmt == "PRORES_HQ" else "mp4",
+            "codec": "prores_hq" if vfmt == "PRORES_HQ" else "h264",
+        },
+    }
+    return {
+        "protocol": PROTOCOL,
+        "version": VERSION,
+        "job": {
+            "id": str(uuid.uuid4()),
+            "name": props.job_name.strip() or bpy.path.display_name_from_filepath(bpy.data.filepath) or scene.name,
+            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "client": {"brender": addon_version(), "blender": blender_version()},
+        },
+        "scene": scene.name,
+        "tasks": tasks,
+        "render": {
+            "engine": engine,
+            "device": "GPU" if props.job_require_gpu else "ANY",
+            "samples": samples,
+            "resolution": [r.resolution_x, r.resolution_y, r.resolution_percentage],
+            "fps": r.fps / (r.fps_base or 1.0),
+            "denoise": bool(getattr(scene.cycles, "use_denoising", False)) if engine == "CYCLES" else None,
+            "motion_blur": bool(r.use_motion_blur),
+            "film_transparent": bool(r.film_transparent),
+        },
+        "output": output,
+        "brender": brender_snapshot(props),
+        "requirements": {
+            "blender_min": ".".join(str(v) for v in bpy.app.version[:2]),
+            "brender_min": addon_version(),
+            "gpu": bool(props.job_require_gpu),
+            "vram_gb": int(props.job_vram_gb),
+        },
+        "assets": {"packed": bool(packed), **report},
+        "stats": {"frames_total": frames_total, "objects": len(scene.objects)},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Embed / read inside Blender
+# ---------------------------------------------------------------------------
+def embed(scene, manifest: dict) -> str:
+    frame = encode_frame(manifest)
+    scene[PROP_KEY] = frame
+    return frame
+
+
+def remove(scene) -> bool:
+    if PROP_KEY in scene:
+        del scene[PROP_KEY]
+        return True
+    return False
+
+
+def read_from_file_data() -> tuple[bpy.types.Scene, dict] | tuple[None, None]:
+    for sc in bpy.data.scenes:
+        text = sc.get(PROP_KEY)
+        if isinstance(text, str) and text.startswith(FRAME_HEAD):
+            return sc, decode_frame(text)
+    return None, None
+
+
+def save_job_copy(context, filepath: str) -> dict:
+    """Pre-flight, pack, embed and save a *copy* of the open file for the render server.
+
+    The open file is left as it was (packing is undone, the job property removed)."""
+    scene = context.scene
+    props = scene.brender
+    packed_items = pack_resources() if props.job_pack else []
+    try:
+        report = check_assets()
+        manifest = build_manifest(scene, props, report, packed=bool(props.job_pack))
+        embed(scene, manifest)
+        bpy.ops.wm.save_as_mainfile(filepath=filepath, copy=True, compress=bool(props.job_compress), relative_remap=True)
+    finally:
+        remove(scene)
+        restore_packing(packed_items)
+    return manifest
+
+
+# ---------------------------------------------------------------------------
+# Server / worker side (runs inside Blender with bRender installed)
+# ---------------------------------------------------------------------------
+def apply_job(manifest: dict, task_index: int = 0) -> bpy.types.Scene:
+    """Configure the file for one task of the job. Returns the scene to render."""
+    if manifest.get("protocol") != PROTOCOL or int(manifest.get("version", 0)) > VERSION:
+        raise ValueError("unsupported job protocol / version")
+    scene = bpy.data.scenes.get(manifest["scene"]) or bpy.context.scene
+    if bpy.context.window is not None:
+        bpy.context.window.scene = scene
+    task = manifest["tasks"][task_index]
+
+    # bRender look first (it may change engine / resolution through its own callbacks)
+    props = scene.brender
+    for key, val in manifest.get("brender", {}).items():
+        if hasattr(props, key):
+            try:
+                setattr(props, key, val)
+            except Exception:
+                pass
+
+    cam = bpy.data.objects.get(task["camera"])
+    if cam is not None:
+        scene.camera = cam
+    rnd = manifest["render"]
+    r = scene.render
+    r.engine = rnd["engine"]
+    r.resolution_x, r.resolution_y, r.resolution_percentage = rnd["resolution"]
+    if rnd.get("samples") is not None:
+        if rnd["engine"] == "CYCLES":
+            scene.cycles.samples = rnd["samples"]
+        elif hasattr(scene, "eevee"):
+            scene.eevee.taa_render_samples = rnd["samples"]
+    if rnd["engine"] == "CYCLES" and rnd.get("denoise") is not None:
+        scene.cycles.use_denoising = rnd["denoise"]
+    if task["type"] == "still":
+        scene.frame_set(task["frame"])
+    else:
+        scene.frame_start, scene.frame_end, scene.frame_step = task["frames"]
+    img = r.image_settings
+    img.file_format = manifest["output"].get("image_format", "PNG")
+    img.color_depth = manifest["output"].get("color_depth", "8")
+    r.use_overwrite = False
+    r.use_placeholder = True
+    return scene
+
+
+def run_cli() -> None:
+    """Worker entry point. Args after `--`:
+    --task N (default 0)  --out DIR (required)  [--frames START-END]  [--gpu OPTIX|CUDA|HIP|METAL|ONEAPI]"""
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+
+    def opt(name, default=None):
+        return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+
+    _, manifest = read_from_file_data()
+    if manifest is None:
+        raise SystemExit("no brender-job manifest in this file")
+    task_index = int(opt("--task", 0))
+    scene = apply_job(manifest, task_index)
+    task = manifest["tasks"][task_index]
+    out_dir = opt("--out")
+    if not out_dir:
+        raise SystemExit("--out is required")
+    os.makedirs(out_dir, exist_ok=True)
+    gpu = opt("--gpu")
+    if gpu and scene.render.engine == "CYCLES":
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        prefs.compute_device_type = gpu
+        prefs.get_devices()
+        for d in prefs.devices:
+            d.use = d.type == gpu
+        scene.cycles.device = "GPU"
+    base = os.path.join(out_dir, f"{task['id']}_{task['camera']}")
+    if task["type"] == "still":
+        scene.render.filepath = base + ".png"
+        bpy.ops.render.render(write_still=True)
+    else:
+        rng = opt("--frames")
+        if rng:
+            a, b = (int(x) for x in rng.split("-"))
+            scene.frame_start, scene.frame_end = a, b
+        scene.render.filepath = base + "_####"
+        bpy.ops.render.render(animation=True)

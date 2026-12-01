@@ -471,6 +471,37 @@ class BRENDER_PT_queue(_BrenderSubPanel, bpy.types.Panel):
         layout.label(text=tr("queue_note", context), icon="INFO")
 
 
+class BRENDER_PT_server(_BrenderSubPanel, bpy.types.Panel):
+    bl_idname = "BRENDER_PT_server"
+    title_key = "sec_server"
+    title_icon = "NETWORK_DRIVE"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.brender
+        col = layout.column(align=True)
+        col.prop(props, "job_name", text=tr("job_name", context))
+        col.prop(props, "job_source", text="")
+        if props.job_source == "CURRENT":
+            col.prop(props, "job_type", text="")
+        col = layout.column(align=True)
+        col.prop(props, "job_pack", text=tr("job_pack", context))
+        col.prop(props, "job_compress", text=tr("job_compress", context))
+        row = col.row(align=True)
+        row.prop(props, "job_require_gpu", text=tr("job_gpu", context), toggle=True)
+        row.prop(props, "job_vram_gb", text=tr("job_vram", context))
+        row = layout.row(align=True)
+        row.operator("brender.job_check", text=tr("job_check", context), icon="VIEWZOOM")
+        row = layout.row()
+        row.scale_y = 1.3
+        row.operator("brender.job_save", text=tr("job_save", context), icon="EXPORT")
+        if props.job_last_report:
+            box = layout.box()
+            for part in props.job_last_report.split(" | ")[:6]:
+                box.label(text=part)
+
+
 CLASSES = (
     BRENDER_PT_main,
     BRENDER_PT_camera,
@@ -485,4 +516,5 @@ CLASSES = (
     BRENDER_PT_output,
     BRENDER_UL_queue,
     BRENDER_PT_queue,
+    BRENDER_PT_server,
 )

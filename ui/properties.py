@@ -717,6 +717,38 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         description="_v001, _v002 ... と連番を付けて上書きを防ぐ / Append _v001, _v002 ... to avoid overwriting",
     )
 
+    # Server render job (render_job.py)
+    job_name: StringProperty(name="Job Name", default="", description="空欄ならファイル名 / Empty = file name")
+    job_source: EnumProperty(
+        name="Render",
+        items=[
+            ("CURRENT", "アクティブカメラ / Active Camera", "シーンのカメラ 1 台 / The scene camera"),
+            ("QUEUE", "レンダーキュー / Render Queue", "キューの有効なカメラすべて / All enabled queue items"),
+        ],
+        default="CURRENT",
+    )
+    job_type: EnumProperty(
+        name="Type",
+        items=[
+            ("ANIMATION", "動画 (フレーム範囲) / Animation", "シーンのフレーム範囲 / Scene frame range"),
+            ("STILL", "静止画 (現在のフレーム) / Still", "現在のフレーム / Current frame"),
+        ],
+        default="ANIMATION",
+    )
+    job_pack: BoolProperty(
+        name="Pack Resources",
+        default=True,
+        description="画像・フォント・音声を .blend に同梱 (開いているファイルは変更しません) / Pack images, fonts and sounds into the job file",
+    )
+    job_compress: BoolProperty(
+        name="Compress",
+        default=False,
+        description="圧縮して保存 (小さくなるが、サーバー側で展開が必要) / Save compressed (server must decompress to read the job)",
+    )
+    job_require_gpu: BoolProperty(name="Require GPU", default=True)
+    job_vram_gb: IntProperty(name="Min VRAM (GB)", default=0, min=0, max=96)
+    job_last_report: StringProperty(name="Job Report", default="")
+
     # Render queue
     queue: CollectionProperty(type=BrenderQueueItem)
     queue_index: IntProperty(default=0)

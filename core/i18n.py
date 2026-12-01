@@ -146,6 +146,15 @@ STRINGS: dict[str, tuple[str, str]] = {
     "fx_size": ("大きさ", "Size"),
     "fx_pglow": ("発光", "Glow"),
     "fx_speed": ("動き", "Motion"),
+    # Server render job
+    "sec_server": ("8. サーバーレンダー", "8. Server Render"),
+    "job_name": ("ジョブ名", "Job Name"),
+    "job_pack": ("外部ファイルを同梱", "Pack External Files"),
+    "job_compress": ("圧縮して保存", "Save Compressed"),
+    "job_gpu": ("GPU 必須", "Require GPU"),
+    "job_vram": ("必要 VRAM (GB)", "Min VRAM (GB)"),
+    "job_check": ("ジョブ内容をチェック", "Check Job"),
+    "job_save": ("サーバー用に保存", "Save for Render Server"),
     # Presets JSON
     "preset_save": ("設定を保存 (JSON)", "Save Settings (JSON)"),
     "preset_load": ("設定を読み込み (JSON)", "Load Settings (JSON)"),

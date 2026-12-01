@@ -10,6 +10,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from ..core import (
     camera_rig,
+    render_job,
     cctv,
     fantasy_fx,
     style_compositor,
@@ -439,6 +440,72 @@ class BRENDER_OT_fx_remove_all(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BRENDER_OT_job_check(bpy.types.Operator):
+    bl_idname = "brender.job_check"
+    bl_label = "Check Render Job"
+    bl_description = "サーバーで足りなくなる素材やジョブ内容を確認します / Check assets and job contents for the render server"
+
+    def execute(self, context):
+        scene = context.scene
+        props = scene.brender
+        report = render_job.check_assets()
+        tasks = render_job.collect_tasks(scene, props)
+        issues = render_job.blocking_issues(report, tasks)
+        frames = sum(
+            (t["frames"][1] - t["frames"][0]) // max(1, t["frames"][2]) + 1 if t["type"] == "animation" else 1 for t in tasks
+        )
+        lines = [msg(context, f"タスク {len(tasks)} 件・合計 {frames} フレーム", f"{len(tasks)} task(s), {frames} frame(s)")]
+        n_unpacked = len(report["unpacked_images"]) + len(report["unpacked_fonts"]) + len(report["unpacked_sounds"])
+        if n_unpacked:
+            lines.append(msg(context, f"同梱する外部ファイル: {n_unpacked} 件", f"External files to pack: {n_unpacked}")
+                         if props.job_pack else
+                         msg(context, f"同梱されていない外部ファイル: {n_unpacked} 件", f"Unpacked external files: {n_unpacked}"))
+        for issue in issues:
+            lines.append("⚠ " + issue)
+        if not issues:
+            lines.append(msg(context, "問題なし: サーバーでレンダリングできます", "OK: ready for the render server"))
+        props.job_last_report = " | ".join(lines)
+        self.report({"WARNING" if issues else "INFO"}, lines[-1])
+        return {"FINISHED"}
+
+
+class BRENDER_OT_job_save(bpy.types.Operator, ExportHelper):
+    bl_idname = "brender.job_save"
+    bl_label = "Save for Render Server"
+    bl_description = (
+        "ジョブ情報を埋め込んだ .blend のコピーを保存します (開いているファイルはそのまま) / "
+        "Save a copy of this file with the render job embedded (the open file is unchanged)"
+    )
+    filename_ext = ".blend"
+    filter_glob: StringProperty(default="*.blend", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        stem = bpy.path.display_name_from_filepath(bpy.data.filepath) or context.scene.name
+        self.filepath = bpy.path.ensure_ext(stem + "_job", ".blend")
+        return ExportHelper.invoke(self, context, event)
+
+    def execute(self, context):
+        scene = context.scene
+        props = scene.brender
+        tasks = render_job.collect_tasks(scene, props)
+        issues = render_job.blocking_issues(render_job.check_assets(), tasks)
+        if not tasks:
+            self.report({"ERROR"}, msg(context, "レンダーするカメラがありません", "No camera to render"))
+            return {"CANCELLED"}
+        manifest = render_job.save_job_copy(context, self.filepath)
+        frames = manifest["stats"]["frames_total"]
+        text = msg(
+            context,
+            f"サーバー用に保存しました: {os.path.basename(self.filepath)} (タスク {len(tasks)} 件・{frames} フレーム)",
+            f"Saved for render server: {os.path.basename(self.filepath)} ({len(tasks)} task(s), {frames} frames)",
+        )
+        if issues:
+            text += " | ⚠ " + " / ".join(issues)
+        props.job_last_report = text
+        self.report({"WARNING" if issues else "INFO"}, text)
+        return {"FINISHED"}
+
+
 # ---------------------------------------------------------------------------
 # JSON presets
 # ---------------------------------------------------------------------------
@@ -499,6 +566,8 @@ CLASSES = (
     BRENDER_OT_save_preset,
     BRENDER_OT_load_preset,
     BRENDER_OT_reapply_style,
+    BRENDER_OT_job_check,
+    BRENDER_OT_job_save,
     BRENDER_OT_fx_add,
     BRENDER_OT_fx_remove_all,
 )
