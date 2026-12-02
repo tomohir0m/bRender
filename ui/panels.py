@@ -136,7 +136,10 @@ class BRENDER_PT_main(bpy.types.Panel):
 
         if not is_settings:
             upd = updater.get_state_snapshot()
-            if upd.status == "update_available" and upd.latest is not None:
+            if upd.status == "installing":
+                box = layout.box()
+                box.label(text=tr("upd_installing", context), icon="SORTTIME")
+            elif upd.status == "update_available" and upd.latest is not None:
                 box = layout.box()
                 box.label(text=f"{tr('upd_available', context)}: v{upd.latest.version}", icon="INFO")
                 urow = box.row(align=True)

@@ -576,8 +576,8 @@ class BRENDER_OT_install_update(bpy.types.Operator):
     bl_description = "最新版の bRender をダウンロードして更新します / Download and install the latest bRender release"
 
     def execute(self, context):
-        ok, ja, en = updater.install_latest_update()
-        self.report({"INFO" if ok else "ERROR"}, msg(context, ja, en))
+        ok, ja, en = updater.start_update_install()
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
         return {"FINISHED"} if ok else {"CANCELLED"}
 
 

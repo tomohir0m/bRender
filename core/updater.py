@@ -11,12 +11,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import sys
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -343,7 +346,7 @@ def _check_worker(force: bool, auto_install: bool) -> None:
             _tag_redraw()
             if newer and auto_install and not _AUTO_INSTALL_TRIGGERED and not bpy.app.background:
                 _AUTO_INSTALL_TRIGGERED = True
-                ok, _, _ = install_latest_update()
+                ok, _, _ = start_update_install()
                 if ok:
                     _tag_redraw()
             return None
@@ -523,62 +526,61 @@ def register_extension_repo() -> tuple[bool, str, str]:
     )
 
 
-def install_latest_update() -> tuple[bool, str, str]:
-    """Download and install the latest bRender release using Blender's native extension installer."""
-    if bpy.app.background:
-        return False, "バックグラウンド実行中は更新できません", "Cannot install updates in background mode"
-
-    if not is_online_access_allowed():
-        return (
-            False,
-            "Blender のオンラインアクセスが無効です（プリファレンス → システム → オンラインアクセスを許可）",
-            "Blender Online Access is disabled (Preferences > System > Allow Online Access)",
-        )
-
-    with _LOCK:
-        if _STATE.status == "installing":
-            return False, "現在インストール中です", "Update installation is already in progress"
-        release = _STATE.latest
-        _STATE.status = "installing"
-        _STATE.error_ja = ""
-        _STATE.error_en = ""
-
-    _tag_redraw()
+def _mark_updated_state(target_mod, release: ReleaseInfo) -> None:
     try:
-        if release is None:
-            release = fetch_latest_release()
-        current = get_current_version()
-        if not is_newer_version(release.version, current):
-            with _LOCK:
-                _STATE.current_version = current
-                _STATE.latest = release
-                _STATE.status = "up_to_date"
-            _tag_redraw()
-            return True, f"すでに最新です (v{current})", f"Already up to date (v{current})"
+        with target_mod._LOCK:
+            target_mod._STATE.current_version = target_mod.get_current_version()
+            target_mod._STATE.latest = target_mod.ReleaseInfo(
+                version=release.version,
+                download_url=release.download_url,
+                release_url=release.release_url,
+                sha256=release.sha256,
+                source=release.source,
+            )
+            target_mod._STATE.updated_version = release.version
+            target_mod._STATE.restart_required = True
+            target_mod._STATE.status = "updated"
+            target_mod._STATE.error_ja = ""
+            target_mod._STATE.error_en = ""
+        target_mod.tag_redraw()
+    except Exception:
+        pass
 
+
+def _apply_downloaded_update(release: ReleaseInfo, zip_path: Path, tmp_dir: Path) -> None:
+    """Install a pre-downloaded release zip from a timer (outside any operator call stack).
+
+    Running `package_install_files(..., overwrite=True)` directly inside our own
+    operator's `execute()` unregisters that operator mid-flight and crashes Blender
+    with a use-after-free when `execute()` returns. Running here via `bpy.app.timers`
+    avoids that completely.
+    """
+    mod_name = __name__
+    self_mod = sys.modules.get(mod_name)
+    try:
         repo_module, pkg_id = get_install_target()
+        wm = getattr(bpy.context, "window_manager", None)
+        win = wm.windows[0] if wm is not None and len(wm.windows) > 0 else None
+        ctx_mgr = bpy.context.temp_override(window=win) if win is not None else nullcontext()
+
         installed = False
+        with ctx_mgr:
+            if repo_module and pkg_id:
+                repo = _find_extension_repo(repo_module)
+                if repo is not None and getattr(repo, "use_remote_url", False):
+                    try:
+                        bpy.ops.extensions.repo_sync(repo_directory=repo.directory)
+                        res = bpy.ops.extensions.package_install(
+                            repo_directory=repo.directory,
+                            pkg_id=pkg_id,
+                            enable_on_install=True,
+                        )
+                        if "FINISHED" in res:
+                            installed = True
+                    except Exception:
+                        installed = False
 
-        # If installed from a remote extension repository, prefer Blender's native repo sync + upgrade
-        if repo_module and pkg_id:
-            repo = _find_extension_repo(repo_module)
-            if repo is not None and getattr(repo, "use_remote_url", False):
-                try:
-                    bpy.ops.extensions.repo_sync(repo_directory=repo.directory)
-                    res = bpy.ops.extensions.package_install(
-                        repo_directory=repo.directory,
-                        pkg_id=pkg_id,
-                        enable_on_install=True,
-                    )
-                    if "FINISHED" in res:
-                        installed = True
-                except Exception:
-                    installed = False
-
-        # Otherwise download the verified zip and install via package_install_files / addon_install
-        if not installed:
-            with tempfile.TemporaryDirectory(prefix="brender_update_") as tmp:
-                zip_path = _download_and_validate_zip(release, Path(tmp))
+            if not installed:
                 if repo_module and hasattr(bpy.ops, "extensions"):
                     target_repo = repo_module
                     repo = _find_extension_repo(target_repo)
@@ -597,19 +599,12 @@ def install_latest_update() -> tuple[bool, str, str]:
                     if "FINISHED" not in res:
                         raise RuntimeError(f"addon_install returned {res}")
 
-        with _LOCK:
-            _STATE.latest = release
-            _STATE.updated_version = release.version
-            _STATE.restart_required = True
-            _STATE.status = "updated"
-            _STATE.error_ja = ""
-            _STATE.error_en = ""
-        _tag_redraw()
-        return (
-            True,
-            f"bRender v{release.version} へ更新しました。反映のため Blender を再起動してください",
-            f"Updated bRender to v{release.version}. Please restart Blender to apply",
-        )
+        reloaded_mod = sys.modules.get(mod_name)
+        seen: set[int] = set()
+        for mod in (self_mod, reloaded_mod):
+            if mod is not None and id(mod) not in seen:
+                seen.add(id(mod))
+                _mark_updated_state(mod, release)
     except Exception as exc:
         err = f"{type(exc).__name__}: {exc}"
         with _LOCK:
@@ -617,7 +612,81 @@ def install_latest_update() -> tuple[bool, str, str]:
             _STATE.error_ja = f"更新に失敗しました ({err})"
             _STATE.error_en = f"Update failed ({err})"
         _tag_redraw()
-        return False, f"更新に失敗しました: {err}", f"Update failed: {err}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _install_worker(release: ReleaseInfo | None) -> None:
+    tmp_dir: Path | None = None
+    try:
+        if release is None:
+            release = fetch_latest_release(prefer_fresh=True)
+        current = get_current_version()
+        if not is_newer_version(release.version, current):
+            with _LOCK:
+                _STATE.current_version = current
+                _STATE.latest = release
+                _STATE.status = "up_to_date"
+                _STATE.error_ja = ""
+                _STATE.error_en = ""
+            bpy.app.timers.register(lambda: (_tag_redraw(), None)[1], first_interval=0.1)
+            return
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix="brender_update_"))
+        zip_path = _download_and_validate_zip(release, tmp_dir)
+        scheduled_dir = tmp_dir
+        tmp_dir = None  # Ownership transferred to _apply_downloaded_update
+
+        def _run_apply():
+            _apply_downloaded_update(release, zip_path, scheduled_dir)
+            return None
+
+        bpy.app.timers.register(_run_apply, first_interval=0.1)
+    except Exception as exc:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        err = f"{type(exc).__name__}: {exc}"
+        with _LOCK:
+            _STATE.status = "error"
+            _STATE.error_ja = f"更新に失敗しました ({err})"
+            _STATE.error_en = f"Update failed ({err})"
+        bpy.app.timers.register(lambda: (_tag_redraw(), None)[1], first_interval=0.1)
+
+
+def start_update_install() -> tuple[bool, str, str]:
+    """Download the latest bRender release asynchronously and install it safely via a main-thread timer."""
+    if bpy.app.background:
+        return False, "バックグラウンド実行中は更新できません", "Cannot install updates in background mode"
+
+    if not is_online_access_allowed():
+        return (
+            False,
+            "Blender のオンラインアクセスが無効です（プリファレンス → システム → オンラインアクセスを許可）",
+            "Blender Online Access is disabled (Preferences > System > Allow Online Access)",
+        )
+
+    with _LOCK:
+        if _STATE.status in ("checking", "installing"):
+            return False, "現在処理中です", "Already running"
+        release = _STATE.latest
+        _STATE.status = "installing"
+        _STATE.error_ja = ""
+        _STATE.error_en = ""
+
+    _tag_redraw()
+    thread = threading.Thread(
+        target=_install_worker,
+        args=(release,),
+        name="bRender-UpdateInstall",
+        daemon=True,
+    )
+    thread.start()
+    return True, "更新をダウンロードしています…", "Downloading update..."
+
+
+def install_latest_update() -> tuple[bool, str, str]:
+    """Alias for `start_update_install()` kept for backward compatibility."""
+    return start_update_install()
 
 
 def _startup_check_timer():
