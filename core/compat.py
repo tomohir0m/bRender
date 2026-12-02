@@ -38,6 +38,66 @@ def safe_set_enum(rna_obj, prop_name: str, candidates: list[str]) -> str | None:
     return None
 
 
+def safe_set_node_enum(node, prop_name: str | None, socket_name: str | None, candidates: list[str]) -> str | None:
+    """Set a node option across Blender 5.x MENU sockets (`inputs[socket_name]`) and 4.x enum attributes."""
+    if socket_name:
+        sock = next((s for s in node.inputs if s.identifier == socket_name), None) or node.inputs.get(socket_name)
+        if sock is not None and hasattr(sock, "default_value"):
+            for cid in candidates:
+                try:
+                    sock.default_value = cid
+                    if sock.default_value == cid:
+                        return cid
+                except (TypeError, ValueError, AttributeError):
+                    continue
+    if prop_name and hasattr(node, prop_name):
+        return safe_set_enum(node, prop_name, candidates)
+    return None
+
+
+def _find_input_socket(node, name_or_id: str, prefer_sequence: bool):
+    """Find a node input socket by identifier first, then by name (preferring RGBA/VECTOR for sequences)."""
+    by_id = next((s for s in node.inputs if s.identifier == name_or_id), None)
+    if by_id is not None:
+        return by_id
+    matches = [s for s in node.inputs if s.name == name_or_id]
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    if prefer_sequence:
+        for sock in matches:
+            if getattr(sock, "type", "") in ("RGBA", "VECTOR"):
+                return sock
+    else:
+        for sock in matches:
+            if getattr(sock, "type", "") not in ("RGBA", "VECTOR"):
+                return sock
+    return matches[0]
+
+
+def glare_output_socket(glare_node):
+    """Return the glare-only output socket (`Glare` on Blender 5.x, `Image` on 4.x with mix=1)."""
+    return glare_node.outputs.get("Glare") or glare_node.outputs[0]
+
+
+def set_glare_size(glare_node, legacy_int_size: int) -> bool:
+    """Set Glare size across Blender 4.x (int 1..9) and 5.x (normalized float 0.0..1.0 socket)."""
+    size_sock = glare_node.inputs.get("Size")
+    if size_sock is not None and getattr(size_sock, "type", "") == "VALUE":
+        norm = min(1.0, max(0.05, float(legacy_int_size) / 10.0))
+        return safe_set_param(glare_node, None, ["Size"], norm)
+    return safe_set_param(glare_node, "size", ["Size"], int(legacy_int_size))
+
+
+def filter_image_socket(filter_node):
+    """Return the Image input socket of CompositorNodeFilter (index 0 on Blender 5.x, index 1 on 4.x)."""
+    sock = filter_node.inputs.get("Image")
+    if sock is not None:
+        return sock
+    return filter_node.inputs[1] if len(filter_node.inputs) > 1 else filter_node.inputs[0]
+
+
 def _media_type_for(file_format: str) -> str:
     if file_format == "FFMPEG":
         return "VIDEO"
@@ -64,13 +124,16 @@ def set_file_format(image_settings, candidates: list[str]) -> str | None:
 
 def safe_set_param(node, prop_name: str | None, socket_names: list[str] | None, value) -> bool:
     """Set a value on either an input socket (Blender 4.4+/5.x) or node attribute (4.x)."""
+    prefer_seq = isinstance(value, (tuple, list))
     if socket_names:
         for sname in socket_names:
-            sock = node.inputs.get(sname)
+            sock = _find_input_socket(node, sname, prefer_seq)
             if sock is not None and hasattr(sock, "default_value"):
                 try:
                     dv = sock.default_value
-                    if hasattr(dv, "__len__") and not isinstance(value, (str, bytes)):
+                    if hasattr(dv, "__len__") and not isinstance(dv, (str, bytes)):
+                        if isinstance(value, (str, bytes)):
+                            continue
                         n = len(dv)
                         if isinstance(value, (int, float)):
                             sock.default_value = tuple([float(value)] * n)
@@ -80,6 +143,8 @@ def safe_set_param(node, prop_name: str | None, socket_names: list[str] | None, 
                                 vals.extend([1.0] * (n - len(vals)))
                             sock.default_value = tuple(vals[:n])
                     else:
+                        if prefer_seq:
+                            continue
                         sock.default_value = value
                     return True
                 except Exception:
@@ -221,12 +286,8 @@ def create_math_node(tree, operation: str = "ADD", clamp: bool = False):
 
 
 def create_rgb_to_bw_node(tree):
-    """Create an RGB-to-BW node across Blender 4.2-4.5 (`CompositorNodeRGBToBW`) and 5.0+ (`ShaderNodeRGBToBW`)."""
-    use_legacy_comp = (
-        getattr(tree, "bl_idname", "") == "CompositorNodeTree"
-        and blender_version() < (5, 0, 0)
-    )
-    order = ("CompositorNodeRGBToBW", "ShaderNodeRGBToBW") if use_legacy_comp else ("ShaderNodeRGBToBW", "CompositorNodeRGBToBW")
+    """Create an RGB-to-BW node across Blender 4.2-5.3+ (`CompositorNodeRGBToBW`, fallback `ShaderNodeRGBToBW`)."""
+    order = ("CompositorNodeRGBToBW", "ShaderNodeRGBToBW")
     last_err = None
     for bl_idname in order:
         try:
