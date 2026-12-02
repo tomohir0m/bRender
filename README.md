@@ -56,6 +56,14 @@ render_backend.register_backend(MyBackend())
 
 ## 更新履歴
 
+### v0.5.6
+- **Blender 5.3 正式対応（コンポジター全ノードの 5.x ソケット化対応）**：
+  - `Glare`・`Blur`・`Filter`・`ColorBalance`・`Lensdist`・`Kuwahara`・`DilateErode` の `MENU` / `BOOLEAN` / `RGBA` ソケット（`Type`・`Quality`・`Color Lift/Gamma/Gain`・`Fit`・`Jitter` 等）へ正式対応し、Blender 5.3 でハレーション・ブラックミスト・コントラスト・LoFi シャープ・トゥーン輪郭線が正しく効くように修正。
+  - `Glare` の出力ソケットを Blender 5.x の `Glare`（グレア単体）へ切り替え、二重加算による白飛びを防止。
+  - `CompositorNodeFilter` の入力ソケット順（5.x では `Image` が先頭）に対応。
+  - 既存の `.blend` に残っている旧ノード構成も自動で再構築して修復。
+- **UI 改善**：各セクションのサブパネル（タブ）をデフォルトですべて閉じた状態にしました。
+
 ### v0.5.5
 - **自動アップデート機能を追加**：起動時に最新版を自動チェックしてパネル上部へ通知し、「今すぐ更新」からワンクリックで更新可能（プリファレンスから起動時の自動インストールも選択可能）。
 - **Blender 標準リモートリポジトリ配信を追加**：GitHub Pages（`index.json`）をリリースごとに自動生成する仕組みと、プリファレンスからのワンクリック登録ボタンを追加。

@@ -42,7 +42,7 @@ def _blur(n, name, loc, relative: float):
     blur = n.new("CompositorNodeBlur")
     blur.name = name
     blur.location = loc
-    compat.safe_set_enum(blur, "filter_type", ["GAUSS", "FAST_GAUSS"])
+    compat.safe_set_node_enum(blur, "filter_type", "Type", ["Gaussian", "GAUSS", "Fast Gaussian", "FAST_GAUSS"])
     if hasattr(blur, "use_relative"):
         blur.use_relative = True
     if hasattr(blur, "factor_x"):
@@ -70,7 +70,7 @@ def _rebuild(ng) -> None:
     kuw = n.new("CompositorNodeKuwahara")
     kuw.name = "BR_Kuwahara"
     kuw.location = (-1400, 260)
-    compat.safe_set_enum(kuw, "variation", ["ANISOTROPIC", "CLASSIC"])
+    compat.safe_set_node_enum(kuw, "variation", "Type", ["Anisotropic", "ANISOTROPIC", "Classic", "CLASSIC"])
     compat.safe_set_param(kuw, "size", ["Size"], 6)
     l.new(img, kuw.inputs[0])
     _, _, a, b, kuw_out = _mix(ng, "BR_KuwaharaMix", "MIX", (-1200, 0))
@@ -103,8 +103,8 @@ def _rebuild(ng) -> None:
     # --- Toon: depth / normal edge lines ------------------------------------------------------
     nrm_edge = n.new("CompositorNodeFilter")
     nrm_edge.location = (-1200, -400)
-    compat.safe_set_enum(nrm_edge, "filter_type", ["SOBEL"])
-    l.new(g_in.outputs["Normal"], nrm_edge.inputs["Image"])
+    compat.safe_set_node_enum(nrm_edge, "filter_type", "Type", ["Sobel", "SOBEL"])
+    l.new(g_in.outputs["Normal"], compat.filter_image_socket(nrm_edge))
     nrm_bw = compat.create_rgb_to_bw_node(ng)
     nrm_bw.location = (-1020, -400)
     l.new(nrm_edge.outputs[0], nrm_bw.inputs[0])
@@ -119,8 +119,8 @@ def _rebuild(ng) -> None:
     l.new(g_in.outputs["Depth"], dep_norm.inputs[0])
     dep_edge = n.new("CompositorNodeFilter")
     dep_edge.location = (-1200, -620)
-    compat.safe_set_enum(dep_edge, "filter_type", ["SOBEL"])
-    l.new(dep_norm.outputs[0], dep_edge.inputs["Image"])
+    compat.safe_set_node_enum(dep_edge, "filter_type", "Type", ["Sobel", "SOBEL"])
+    l.new(dep_norm.outputs[0], compat.filter_image_socket(dep_edge))
     dep_bw = compat.create_rgb_to_bw_node(ng)
     dep_bw.location = (-1020, -620)
     l.new(dep_edge.outputs[0], dep_bw.inputs[0])
@@ -137,7 +137,7 @@ def _rebuild(ng) -> None:
     dilate = n.new("CompositorNodeDilateErode")
     dilate.name = "BR_EdgeDilate"
     dilate.location = (-540, -500)
-    compat.safe_set_enum(dilate, "mode", ["DISTANCE", "STEP"])
+    compat.safe_set_node_enum(dilate, "mode", "Type", ["Distance", "DISTANCE", "Steps", "STEP"])
     compat.safe_set_param(dilate, "distance", ["Size"], 0)
     l.new(edge_max.outputs[0], dilate.inputs[0])
     edge_amt = compat.create_math_node(ng, "MULTIPLY", clamp=True)
@@ -154,15 +154,16 @@ def _rebuild(ng) -> None:
     glow = n.new("CompositorNodeGlare")
     glow.name = "BR_FxGlow"
     glow.location = (0, 300)
-    compat.safe_set_enum(glow, "glare_type", ["FOG_GLOW", "BLOOM"])
-    compat.safe_set_enum(glow, "quality", ["MEDIUM", "HIGH"])
+    compat.safe_set_node_enum(glow, "glare_type", "Type", ["Fog Glow", "FOG_GLOW", "Bloom", "BLOOM"])
+    compat.safe_set_node_enum(glow, "quality", "Quality", ["Medium", "MEDIUM", "High", "HIGH"])
     compat.safe_set_param(glow, "threshold", ["Threshold"], 0.7)
-    compat.safe_set_param(glow, "size", ["Size"], 8)
+    compat.set_glare_size(glow, 8)
     compat.safe_set_param(glow, "mix", ["Mix"], 1.0)
+    compat.safe_set_param(glow, None, ["Strength"], 1.0)
     l.new(edge_out, glow.inputs[0])
     _, _, a, b, glow_out = _mix(ng, "BR_GlowAdd", "ADD", (200, 0))
     l.new(edge_out, a)
-    l.new(glow.outputs[0], b)
+    l.new(compat.glare_output_socket(glow), b)
 
     # --- Fantasy: soft diffusion (screen-blended blur) -----------------------------------------
     diff_blur = _blur(n, "BR_FxDiffuseBlur", (400, 300), 3.0)
@@ -189,7 +190,7 @@ def _rebuild(ng) -> None:
     grade = n.new("CompositorNodeColorBalance")
     grade.name = "BR_FxGrade"
     grade.location = (1000, 0)
-    compat.safe_set_enum(grade, "correction_method", ["LIFT_GAMMA_GAIN"])
+    compat.safe_set_node_enum(grade, "correction_method", "Type", ["Lift/Gamma/Gain", "LIFT_GAMMA_GAIN"])
     l.new(sat_out, grade.inputs["Image"] if "Image" in grade.inputs else grade.inputs[1])
 
     # --- Fantasy: colored vignette --------------------------------------------------------------
@@ -214,6 +215,15 @@ def _rebuild(ng) -> None:
     l.new(vig_out, g_out.inputs[0])
 
 
+def _needs_rebuild(ng: bpy.types.NodeTree) -> bool:
+    if any(name not in ng.nodes for name in _REQUIRED):
+        return True
+    glow = ng.nodes.get("BR_FxGlow")
+    if glow is not None and "Glare" in glow.outputs and not glow.outputs["Glare"].is_linked:
+        return True
+    return False
+
+
 def ensure_style_chain(scene: bpy.types.Scene) -> bpy.types.Node:
     tree, is_v5 = compat.get_or_create_compositor_tree(scene)
     rl, out_node = compat.ensure_compositor_io_nodes(tree, is_v5)
@@ -222,7 +232,7 @@ def ensure_style_chain(scene: bpy.types.Scene) -> bpy.types.Node:
     if ng is None or ng.bl_idname != "CompositorNodeTree":
         ng = bpy.data.node_groups.new(STYLE_GROUP_NAME, "CompositorNodeTree")
         _rebuild(ng)
-    elif any(name not in ng.nodes for name in _REQUIRED):
+    elif _needs_rebuild(ng):
         _rebuild(ng)
 
     stage = tree.nodes.get(STYLE_NODE_NAME)
@@ -321,7 +331,8 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
     if glow is not None:
         compat.safe_set_param(glow, "threshold", ["Threshold"], float(props.fx_glow_threshold))
         tier = getattr(props, "quality_tier", "PRODUCTION")
-        compat.safe_set_enum(glow, "quality", ["HIGH", "MEDIUM"] if tier == "CINEMA_ULTRA" else ["MEDIUM", "HIGH"])
+        glare_q = ["High", "HIGH", "Medium", "MEDIUM"] if tier == "CINEMA_ULTRA" else ["Medium", "MEDIUM", "High", "HIGH"]
+        compat.safe_set_node_enum(glow, "quality", "Quality", glare_q)
         glow.mute = glow_fac < 1e-4
     diff_fac = float(props.fx_diffusion) * 0.5 if fantasy else 0.0
     set_fac("BR_DiffuseMix", diff_fac)
@@ -342,9 +353,9 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
             gamma, gain = _lgg_from_tints(props.fx_shadow_tint, props.fx_highlight_tint, 1.0)
         else:
             gamma, gain = (1.0, 1.0, 1.0), (1.0, 1.0, 1.0)
-        compat.safe_set_param(grade, "lift", ["Lift"], (1.0, 1.0, 1.0))
-        compat.safe_set_param(grade, "gamma", ["Gamma"], gamma)
-        compat.safe_set_param(grade, "gain", ["Gain"], gain)
+        compat.safe_set_param(grade, "lift", ["Color Lift", "Lift"], (1.0, 1.0, 1.0))
+        compat.safe_set_param(grade, "gamma", ["Color Gamma", "Gamma"], gamma)
+        compat.safe_set_param(grade, "gain", ["Color Gain", "Gain"], gain)
     vig_fac = float(props.fx_vignette) if fantasy else 0.0
     vamt = nodes.get("BR_FxVigAmount")
     if vamt is not None:
