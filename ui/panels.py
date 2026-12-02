@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import bpy
 
-from ..core import camera_rig, fantasy_fx, i18n
+from ..core import camera_rig, fantasy_fx, i18n, updater
 from ..core import render_job
 from ..core.i18n import tr
 
@@ -39,6 +39,17 @@ class BRENDER_PT_main(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         props = context.scene.brender
+
+        upd = updater.get_state_snapshot()
+        if upd.status == "update_available" and upd.latest is not None:
+            box = layout.box()
+            box.label(text=f"{tr('upd_available', context)}: v{upd.latest.version}", icon="INFO")
+            urow = box.row(align=True)
+            urow.operator("brender.install_update", text=tr("upd_install_now", context), icon="IMPORT")
+            urow.operator("brender.open_releases", text=tr("upd_releases", context), icon="URL")
+        elif upd.status == "updated" and upd.updated_version:
+            box = layout.box()
+            box.label(text=f"v{upd.updated_version} — {tr('upd_restart', context)}", icon="CHECKMARK")
 
         row = layout.row(align=True)
         row.scale_y = 1.2

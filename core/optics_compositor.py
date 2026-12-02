@@ -101,18 +101,14 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
         compat.safe_set_param(edge_blur, None, ["Size"], (140.0, 140.0))
     l.new(edge_mask.outputs[0], edge_blur.inputs[0])
 
-    edge_inv = n.new("CompositorNodeMath")
+    edge_inv = compat.create_math_node(ng, "SUBTRACT", clamp=True)
     edge_inv.name = "BR_EdgeInv"
-    edge_inv.operation = "SUBTRACT"
-    edge_inv.use_clamp = True
     edge_inv.location = (-580, -400)
     edge_inv.inputs[0].default_value = 1.0
     l.new(edge_blur.outputs[0], edge_inv.inputs[1])
 
-    soft_amt = n.new("CompositorNodeMath")
+    soft_amt = compat.create_math_node(ng, "MULTIPLY", clamp=True)
     soft_amt.name = "BR_SoftAmount"
-    soft_amt.operation = "MULTIPLY"
-    soft_amt.use_clamp = True
     soft_amt.location = (-400, -340)
     soft_amt.inputs[1].default_value = 0.14
     l.new(edge_inv.outputs[0], soft_amt.inputs[0])
@@ -247,7 +243,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     l.new(lofi_sharp.outputs[0], lofi_b)
 
     # 6c. CCTV IR night mode (monochrome sensor with slight green phosphor tint)
-    ir_bw = n.new("CompositorNodeRGBToBW")
+    ir_bw = compat.create_rgb_to_bw_node(ng)
     ir_bw.name = "BR_IRLuma"
     ir_bw.location = (900, 420)
     l.new(lofi_out, ir_bw.inputs[0])
@@ -309,24 +305,20 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
             grain_source_sock = tex_node.outputs[0]
 
         # Compute inverted luminance weight: shadows get tactile grain, bright highlights stay clean
-        rgb2bw = n.new("CompositorNodeRGBToBW")
+        rgb2bw = compat.create_rgb_to_bw_node(ng)
         rgb2bw.name = "BR_GrainLuma"
         rgb2bw.location = (540, -960)
         l.new(pre_grain, rgb2bw.inputs[0])
 
-        inv_math = n.new("CompositorNodeMath")
+        inv_math = compat.create_math_node(ng, "SUBTRACT", clamp=True)
         inv_math.name = "BR_GrainShadowWeight"
         inv_math.location = (720, -960)
-        inv_math.operation = "SUBTRACT"
-        inv_math.use_clamp = True
         inv_math.inputs[0].default_value = 1.05
         l.new(rgb2bw.outputs[0], inv_math.inputs[1])
 
-        grain_scale = n.new("CompositorNodeMath")
+        grain_scale = compat.create_math_node(ng, "MULTIPLY", clamp=True)
         grain_scale.name = "BR_GrainAmount"
         grain_scale.location = (890, -860)
-        grain_scale.operation = "MULTIPLY"
-        grain_scale.use_clamp = True
         grain_scale.inputs[1].default_value = 0.08
         l.new(inv_math.outputs[0], grain_scale.inputs[0])
 
@@ -381,10 +373,8 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     cmp_mask.name = "BR_CompareMask"
     cmp_mask.location = (1150, -300)
 
-    cmp_amt = n.new("CompositorNodeMath")
+    cmp_amt = compat.create_math_node(ng, "MULTIPLY", clamp=True)
     cmp_amt.name = "BR_CompareAmount"
-    cmp_amt.operation = "MULTIPLY"
-    cmp_amt.use_clamp = True
     cmp_amt.location = (1300, -300)
     cmp_amt.inputs[1].default_value = 0.0
     l.new(cmp_mask.outputs[0], cmp_amt.inputs[0])
