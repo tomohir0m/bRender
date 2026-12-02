@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 
 import bpy
 
+from . import compat
+
 PROTOCOL = "brender-job"
 VERSION = 1
 PROP_KEY = "brender_job"
@@ -345,7 +347,11 @@ def apply_job(manifest: dict, task_index: int = 0) -> bpy.types.Scene:
     else:
         scene.frame_start, scene.frame_end, scene.frame_step = task["frames"]
     img = r.image_settings
-    img.file_format = manifest["output"].get("image_format", "PNG")
+    # The saved .blend may still be set to video (FFmpeg) output; on Blender 5.0+ the
+    # media type must switch to IMAGE before an image file format can be assigned.
+    image_format = manifest["output"].get("image_format", "PNG")
+    if compat.set_file_format(img, [image_format]) != image_format:
+        raise RuntimeError(f"cannot set output image format {image_format!r}")
     img.color_depth = manifest["output"].get("color_depth", "8")
     r.use_overwrite = False
     r.use_placeholder = True

@@ -33,11 +33,11 @@ def configure_output_format(scene: bpy.types.Scene, props, is_video: bool) -> No
 
         vfmt = getattr(props, "video_format", "MP4_HIGH")
         if vfmt == "PNG_SEQ":
-            compat.safe_set_enum(img, "file_format", ["PNG"])
+            compat.set_file_format(img, ["PNG"])
             img.color_mode = "RGBA"
             img.color_depth = "16"
         else:
-            compat.safe_set_enum(img, "file_format", ["FFMPEG"])
+            compat.set_file_format(img, ["FFMPEG"])
             ff = scene.render.ffmpeg
             if vfmt == "PRORES_HQ":
                 compat.safe_set_enum(ff, "format", ["QUICKTIME", "MPEG4"])
@@ -49,7 +49,7 @@ def configure_output_format(scene: bpy.types.Scene, props, is_video: bool) -> No
                 compat.safe_set_enum(ff, "constant_rate_factor", ["PERC_LOSSLESS", "HIGH"])
                 compat.safe_set_enum(ff, "ffmpeg_preset", ["GOOD", "BEST"])
     else:
-        compat.safe_set_enum(img, "file_format", ["PNG"])
+        compat.set_file_format(img, ["PNG"])
         img.color_mode = "RGBA"
         img.color_depth = "16"
 

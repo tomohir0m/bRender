@@ -38,6 +38,30 @@ def safe_set_enum(rna_obj, prop_name: str, candidates: list[str]) -> str | None:
     return None
 
 
+def _media_type_for(file_format: str) -> str:
+    if file_format == "FFMPEG":
+        return "VIDEO"
+    if file_format == "OPEN_EXR_MULTILAYER":
+        return "MULTI_LAYER_IMAGE"
+    return "IMAGE"
+
+
+def set_file_format(image_settings, candidates: list[str]) -> str | None:
+    """Set `image_settings.file_format`, switching Blender 5.0+ `media_type` first.
+
+    Blender 5.0 split output formats by media type: while `media_type` is 'VIDEO',
+    image formats such as 'PNG' are not valid `file_format` values (and vice versa),
+    so the media type has to change before the file format does.
+    """
+    has_media_type = hasattr(image_settings, "media_type")
+    for cid in candidates:
+        if has_media_type:
+            safe_set_enum(image_settings, "media_type", [_media_type_for(cid)])
+        if safe_set_enum(image_settings, "file_format", [cid]) == cid:
+            return cid
+    return None
+
+
 def safe_set_param(node, prop_name: str | None, socket_names: list[str] | None, value) -> bool:
     """Set a value on either an input socket (Blender 4.4+/5.x) or node attribute (4.x)."""
     if socket_names:
