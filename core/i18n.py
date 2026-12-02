@@ -56,6 +56,7 @@ STRINGS: dict[str, tuple[str, str]] = {
     "space_hdri_rotation": ("HDRI 回転 (°)", "HDRI Rotation (°)"),
     # Optics
     "opt_enable": ("レンズ効果を有効にする", "Enable Lens Effects"),
+    "opt_vp_comp": ("ビューポート表示", "Viewport Preview"),
     "opt_rebuild": ("レンズ効果を作り直す", "Rebuild Lens Effects"),
     "opt_master": ("全体の強さ", "Overall Strength"),
     "opt_halation": ("ハレーション (明部の赤いにじみ)", "Halation"),

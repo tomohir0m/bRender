@@ -11,7 +11,7 @@ from .ui import operators, panels, properties
 bl_info = {
     "name": "bRender — Photoreal Camera & LookDev Studio",
     "author": "tomohir0m",
-    "version": (0, 5, 0),
+    "version": (0, 5, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > bRender",
     "description": "Ultra-photorealistic real-camera profiles, live optics, 4-layer handheld shake, AF/AE & lighting spaces",

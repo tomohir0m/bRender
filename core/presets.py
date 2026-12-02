@@ -532,6 +532,7 @@ EXPORTABLE_PROPS = [
     "fog_density",
     "fog_anisotropy",
     "optics_enabled",
+    "viewport_compositor",
     "optics_master",
     "opt_halation",
     "opt_mist",

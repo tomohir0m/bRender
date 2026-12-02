@@ -288,6 +288,10 @@ class BRENDER_PT_optics(_BrenderSubPanel, bpy.types.Panel):
         row.prop(props, "optics_enabled", text=tr("opt_enable", context))
         row.operator("brender.rebuild_optics", text="", icon="FILE_REFRESH")
 
+        row_vp = layout.row(align=True)
+        row_vp.enabled = props.optics_enabled
+        row_vp.prop(props, "viewport_compositor", text=tr("opt_vp_comp", context))
+
         row_cmp = layout.row(align=True)
         row_cmp.prop(props, "compare_enabled", text=tr("opt_compare", context), toggle=True, icon="SPLIT_HORIZONTAL")
         sub = row_cmp.row(align=True)
@@ -399,10 +403,10 @@ class BRENDER_PT_output(_BrenderSubPanel, bpy.types.Panel):
         row_q = layout.row(align=True)
         row_q.prop(props, "render_scale", text="")
         row_q.prop(props, "quality_tier", text="")
+        layout.prop(props, "render_backend_id", text=tr("out_backend", context))
 
         if self.is_custom(context):
             ocol = layout.column(align=True)
-            ocol.prop(props, "render_backend_id", text=tr("out_backend", context))
             ocol.prop(props, "video_format", text=tr("out_video_fmt", context))
             ocol.prop(props, "fps", text=tr("out_fps", context))
             ocol.prop(props, "detail_denoise", text=tr("out_denoise_detail", context))

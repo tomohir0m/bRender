@@ -9,13 +9,14 @@ clean extension points for:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import sys
 import traceback
 from typing import Callable
 
 import bpy
 from bpy.app.handlers import persistent
 
-from . import compat, exposure
+from . import compat, exposure, i18n
 
 
 def _apply_style_view_transform(vs, props) -> None:
@@ -45,24 +46,47 @@ class CyclesPhysicalBackend(RenderBackend):
 
         # Quality tier tuning (samples, adaptive noise threshold, physical bounce depths)
         tier = getattr(props, "quality_tier", "PRODUCTION")
-        if tier == "PREVIEW":
+        if tier == "LIGHTWEIGHT":
+            samples, noise_thr = 32, 0.05
+            bounces = (6, 2, 3, 4, 0, 6)
+            use_caustics = False
+            use_guiding = False
+            prev_samples, prev_denoise, prev_thr = 8, False, 0.10
+            prefilter = "FAST"
+        elif tier == "PREVIEW":
             samples, noise_thr = 64, 0.03
             bounces = (8, 4, 6, 8, 2, 8)
+            use_caustics = False
+            use_guiding = False
+            prev_samples, prev_denoise, prev_thr = 16, True, 0.06
+            prefilter = "FAST"
         elif tier == "CINEMA_ULTRA":
             samples, noise_thr = 512, 0.006
             bounces = (20, 8, 12, 16, 4, 16)
+            use_caustics = True
+            use_guiding = True
+            prev_samples, prev_denoise, prev_thr = 24, True, 0.04
+            prefilter = "ACCURATE"
         else:  # PRODUCTION
             samples, noise_thr = 256, 0.010
-            bounces = (16, 6, 10, 14, 4, 14)
+            bounces = (12, 4, 8, 12, 2, 12)
+            use_caustics = True
+            use_guiding = False
+            prev_samples, prev_denoise, prev_thr = 16, True, 0.05
+            prefilter = "ACCURATE"
 
         if getattr(props, "custom_samples_override", False):
             samples = int(getattr(props, "custom_samples", samples))
+
+        # Activate GPU immediately for viewport Cycles too (avoids CPU lockups on GPU machines & Metal Macs)
+        prefs = i18n.get_prefs()
+        gpu_ok = ensure_gpu(scene, enabled=getattr(prefs, "auto_gpu", True))
 
         c.samples = samples
         c.use_adaptive_sampling = True
         c.adaptive_threshold = noise_thr
 
-        # Physical bounce depths & Caustics (eliminates dark glass, dead water droplets & flat bounces)
+        # Physical bounce depths & Caustics (scaled by tier so weak PCs never stall)
         c.max_bounces = bounces[0]
         c.diffuse_bounces = bounces[1]
         c.glossy_bounces = bounces[2]
@@ -70,34 +94,49 @@ class CyclesPhysicalBackend(RenderBackend):
         c.volume_bounces = bounces[4]
         c.transparent_max_bounces = bounces[5]
         if hasattr(c, "caustics_reflective"):
-            c.caustics_reflective = True
+            c.caustics_reflective = use_caustics
         if hasattr(c, "caustics_refractive"):
-            c.caustics_refractive = True
+            c.caustics_refractive = use_caustics
         if hasattr(c, "blur_glossy"):
             c.blur_glossy = 0.5  # Keeps crisp speculars while eliminating firefly speckles
         c.sample_clamp_direct = 0.0  # Keep real bright specular highlights for optical halation!
         c.sample_clamp_indirect = 10.0
 
-        # Path Guiding (massive realism boost for indirect light & caustics when supported)
+        # Path Guiding is CPU-only (ignored on Metal/OptiX/CUDA) and heavy on low-spec CPUs -> Ultra CPU only
         if hasattr(c, "use_guiding"):
             try:
-                c.use_guiding = True
+                c.use_guiding = bool(use_guiding and not gpu_ok)
             except Exception:
                 pass
 
-        # Detail-preserving OIDN (prevents plastic-skin smoothing)
+        # Detail-preserving OIDN (uses GPU/Metal acceleration when available)
         use_denoise = bool(getattr(props, "detail_denoise", True))
         c.use_denoising = use_denoise
         if use_denoise:
             compat.safe_set_enum(c, "denoiser", ["OPENIMAGEDENOISE", "OPTIX"])
             compat.safe_set_enum(c, "denoising_input_passes", ["RGB_ALBEDO_NORMAL", "RGB_ALBEDO"])
-            compat.safe_set_enum(c, "denoising_prefilter", ["ACCURATE", "FAST"])
+            compat.safe_set_enum(c, "denoising_prefilter", [prefilter, "FAST"])
+            if hasattr(c, "denoising_use_gpu"):
+                try:
+                    c.denoising_use_gpu = bool(gpu_ok)
+                except Exception:
+                    pass
 
-        # Viewport fast responsive feedback
-        c.preview_samples = 32
-        c.use_preview_denoising = True
-        if hasattr(c, "preview_denoising_input_passes"):
-            compat.safe_set_enum(c, "preview_denoising_input_passes", ["RGB_ALBEDO_NORMAL", "RGB_ALBEDO"])
+        # Viewport fast responsive feedback (delay denoising until sample 4 so orbiting never stutters!)
+        c.preview_samples = prev_samples
+        if hasattr(c, "use_preview_adaptive_sampling"):
+            c.use_preview_adaptive_sampling = True
+        if hasattr(c, "preview_adaptive_threshold"):
+            c.preview_adaptive_threshold = prev_thr
+        c.use_preview_denoising = prev_denoise
+        if prev_denoise:
+            if hasattr(c, "preview_denoising_start_sample"):
+                c.preview_denoising_start_sample = 4
+            if hasattr(c, "preview_denoising_input_passes"):
+                passes = ["RGB_ALBEDO_NORMAL", "RGB_ALBEDO"] if tier == "CINEMA_ULTRA" else ["RGB_ALBEDO", "RGB_ALBEDO_NORMAL"]
+                compat.safe_set_enum(c, "preview_denoising_input_passes", passes)
+            if hasattr(c, "preview_denoising_prefilter"):
+                compat.safe_set_enum(c, "preview_denoising_prefilter", ["FAST", "NONE"])
 
         # Physical CMOS Rolling Shutter (native Cycles feature — huge realism win for iPhone/CMOS!)
         if hasattr(c, "rolling_shutter_type"):
@@ -140,10 +179,14 @@ class EeveeNextBackend(RenderBackend):
     def apply(self, scene: bpy.types.Scene, props) -> None:
         compat.safe_set_enum(scene.render, "engine", ["BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"])
         eevee = scene.eevee
+        tier = getattr(props, "quality_tier", "PRODUCTION")
         if hasattr(eevee, "use_raytracing"):
-            eevee.use_raytracing = True
+            # Keep screen-space raytracing OFF on Lightweight / Preview tiers so weak/integrated GPUs stay smooth
+            eevee.use_raytracing = tier in ("PRODUCTION", "CINEMA_ULTRA")
         if hasattr(eevee, "taa_render_samples"):
-            eevee.taa_render_samples = 64 if getattr(props, "quality_tier", "PRODUCTION") == "PREVIEW" else 128
+            eevee.taa_render_samples = {"LIGHTWEIGHT": 32, "PREVIEW": 64, "PRODUCTION": 128, "CINEMA_ULTRA": 256}.get(tier, 128)
+        if hasattr(eevee, "taa_samples"):
+            eevee.taa_samples = {"LIGHTWEIGHT": 16, "PREVIEW": 24, "PRODUCTION": 32, "CINEMA_ULTRA": 64}.get(tier, 32)
 
         scene.render.use_motion_blur = bool(getattr(props, "motion_blur_enabled", True))
         shutter_deg = float(getattr(props, "shutter_angle", 180.0))
@@ -193,10 +236,17 @@ def run_post_hooks(scene: bpy.types.Scene, output_path: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# GPU device selection (checked once per session, only right before rendering)
+# GPU device selection (checked once per session; macOS Metal-first & safe)
 # ---------------------------------------------------------------------------
 _GPU_STATE = {"checked": False, "available": False}
-_GPU_TYPES = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+_GPU_TYPES = ("METAL",) if sys.platform == "darwin" else ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+
+
+def _refresh_cycles_devices(cprefs) -> None:
+    if hasattr(cprefs, "refresh_devices"):
+        cprefs.refresh_devices()
+    else:
+        cprefs.get_devices()
 
 
 def _detect_gpu() -> bool:
@@ -207,12 +257,14 @@ def _detect_gpu() -> bool:
         cprefs = addon.preferences
         # Respect a device type the user already configured in Preferences
         if cprefs.compute_device_type != "NONE":
-            cprefs.get_devices()
+            _refresh_cycles_devices(cprefs)
             return any(d.use and d.type == cprefs.compute_device_type for d in cprefs.devices)
         for dev_type in _GPU_TYPES:
+            if not compat.has_enum_item(cprefs, "compute_device_type", dev_type):
+                continue
             try:
                 cprefs.compute_device_type = dev_type
-                cprefs.get_devices()
+                _refresh_cycles_devices(cprefs)
                 gpu_devs = [d for d in cprefs.devices if d.type == dev_type]
                 if gpu_devs:
                     for d in cprefs.devices:
@@ -220,7 +272,8 @@ def _detect_gpu() -> bool:
                     return True
             except Exception:
                 continue
-        cprefs.compute_device_type = "NONE"
+        if compat.has_enum_item(cprefs, "compute_device_type", "NONE"):
+            cprefs.compute_device_type = "NONE"
     except Exception:
         pass
     return False

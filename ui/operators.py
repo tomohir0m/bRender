@@ -24,6 +24,7 @@ from ..core import (
     surface_realizer,
 )
 from ..core.i18n import msg
+from . import properties
 
 
 class BRENDER_OT_apply_camera_profile(bpy.types.Operator):
@@ -34,14 +35,19 @@ class BRENDER_OT_apply_camera_profile(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         props = scene.brender
-        camera_rig.apply_camera_profile(scene, props, props.camera_preset)
+        prof = presets.CAMERA_PROFILES.get(props.camera_preset)
+        # Suppress 20+ cascading property callbacks during batch preset write -> single clean sync!
+        with properties.suspend_updates():
+            camera_rig.apply_camera_profile(scene, props, props.camera_preset)
+            if prof is not None:
+                props.res_preset = prof.default_res
+        output_pipeline.apply_resolution_and_fps(scene, props)
         backend = render_backend.get_backend(props.render_backend_id)
         backend.apply(scene, props)
+        cctv.sync_cctv(scene, props)
+        cctv.apply_stutter(scene, props)
         optics_compositor.sync_optics_from_props(scene, props, context=context)
-        prof = presets.CAMERA_PROFILES.get(props.camera_preset)
         if prof is not None:
-            props.res_preset = prof.default_res
-            output_pipeline.apply_resolution_and_fps(scene, props)
             name = prof.name_ja if i18n.is_ja(context) else prof.name_en
             self.report({"INFO"}, f"bRender: {name}")
         return {"FINISHED"}
@@ -78,7 +84,11 @@ class BRENDER_OT_build_space_rig(bpy.types.Operator):
         scene = context.scene
         props = scene.brender
         try:
-            name = space_lighting.build_space_rig(scene, props, is_ja=i18n.is_ja(context))
+            with properties.suspend_updates():
+                name = space_lighting.build_space_rig(scene, props, is_ja=i18n.is_ja(context))
+                sp = presets.SPACE_PRESETS.get(props.space_preset)
+                if sp is not None:
+                    props.opt_mist = max(props.opt_mist, sp.mist_boost)
         except FileNotFoundError:
             self.report(
                 {"ERROR"},
@@ -87,9 +97,6 @@ class BRENDER_OT_build_space_rig(bpy.types.Operator):
             return {"CANCELLED"}
         backend = render_backend.get_backend(props.render_backend_id)
         backend.apply(scene, props)
-        sp = presets.SPACE_PRESETS.get(props.space_preset)
-        if sp is not None:
-            props.opt_mist = max(props.opt_mist, sp.mist_boost)
         optics_compositor.sync_optics_from_props(scene, props, context=context)
         self.report({"INFO"}, msg(context, f"空間リグを構築しました: {name}", f"Built Space Rig: {name}"))
         return {"FINISHED"}
@@ -530,9 +537,12 @@ class BRENDER_OT_load_preset(bpy.types.Operator, ImportHelper):
     def execute(self, context):
         scene = context.scene
         props = scene.brender
-        n = presets.load_settings_json(props, self.filepath)
+        with properties.suspend_updates():
+            n = presets.load_settings_json(props, self.filepath)
         camera_rig.sync_camera_from_props(scene, props)
         space_lighting.sync_space_live(scene, props)
+        backend = render_backend.get_backend(props.render_backend_id)
+        backend.apply(scene, props)
         optics_compositor.sync_optics_from_props(scene, props, context=context)
         output_pipeline.apply_resolution_and_fps(scene, props)
         self.report({"INFO"}, msg(context, f"{n} 項目のプリセットを読み込みました", f"Loaded {n} preset value(s)"))

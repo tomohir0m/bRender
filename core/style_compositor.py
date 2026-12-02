@@ -160,7 +160,7 @@ def _rebuild(ng) -> None:
     glow.name = "BR_FxGlow"
     glow.location = (0, 300)
     compat.safe_set_enum(glow, "glare_type", ["FOG_GLOW", "BLOOM"])
-    compat.safe_set_enum(glow, "quality", ["HIGH", "MEDIUM"])
+    compat.safe_set_enum(glow, "quality", ["MEDIUM", "HIGH"])
     compat.safe_set_param(glow, "threshold", ["Threshold"], 0.7)
     compat.safe_set_param(glow, "size", ["Size"], 8)
     compat.safe_set_param(glow, "mix", ["Mix"], 1.0)
@@ -290,14 +290,25 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
         if nd is not None:
             nd.inputs[0].default_value = max(0.0, min(1.0, float(value)))
 
-    # Toon post
-    set_fac("BR_KuwaharaMix", props.toon_painterly if toon else (props.fx_painterly if fantasy else 0.0))
+    def set_mute(name, muted: bool):
+        nd = nodes.get(name)
+        if nd is not None:
+            nd.mute = bool(muted)
+
+    # Toon post (mute heavy filters like Kuwahara whenever their strength is 0!)
+    kuw_fac = float(props.toon_painterly) if toon else (float(props.fx_painterly) if fantasy else 0.0)
+    set_fac("BR_KuwaharaMix", kuw_fac)
     res_scale = max(0.25, scene.render.resolution_y * scene.render.resolution_percentage / 100.0 / 1080.0)
     kuw = nodes.get("BR_Kuwahara")
     if kuw is not None:
         compat.safe_set_param(kuw, "size", ["Size"], max(2, int(round(props.toon_painterly_size * res_scale))))
-    set_fac("BR_PosterMix", props.toon_posterize if toon else 0.0)
-    set_fac("BR_ComicMix", props.toon_comic if toon else 0.0)
+        kuw.mute = kuw_fac < 1e-4
+    post_fac = float(props.toon_posterize) if toon else 0.0
+    set_fac("BR_PosterMix", post_fac)
+    set_mute("BR_Posterize", post_fac < 1e-4)
+    comic_fac = float(props.toon_comic) if toon else 0.0
+    set_fac("BR_ComicMix", comic_fac)
+    set_mute("BR_ComicInk", comic_fac < 1e-4)
     edges_on = toon and props.toon_outline_method == "COMPOSITOR"
     amt = nodes.get("BR_EdgeAmount")
     if amt is not None:
@@ -305,6 +316,7 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
     dil = nodes.get("BR_EdgeDilate")
     if dil is not None:
         compat.safe_set_param(dil, "distance", ["Size"], max(0, int(round(props.toon_outline_width * res_scale)) - 1))
+        dil.mute = not edges_on
     edge_mix = nodes.get("BR_EdgeMix")
     if edge_mix is not None:
         socks = [s for s in edge_mix.inputs if s.type == "RGBA"]
@@ -312,11 +324,17 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
             socks[1].default_value = tuple(props.toon_outline_color[:3]) + (1.0,)
 
     # Fantasy grade
-    set_fac("BR_GlowAdd", props.fx_glow * 0.6 if fantasy else 0.0)
+    glow_fac = float(props.fx_glow) * 0.6 if fantasy else 0.0
+    set_fac("BR_GlowAdd", glow_fac)
     glow = nodes.get("BR_FxGlow")
     if glow is not None:
         compat.safe_set_param(glow, "threshold", ["Threshold"], float(props.fx_glow_threshold))
-    set_fac("BR_DiffuseMix", props.fx_diffusion * 0.5 if fantasy else 0.0)
+        tier = getattr(props, "quality_tier", "PRODUCTION")
+        compat.safe_set_enum(glow, "quality", ["HIGH", "MEDIUM"] if tier == "CINEMA_ULTRA" else ["MEDIUM", "HIGH"])
+        glow.mute = glow_fac < 1e-4
+    diff_fac = float(props.fx_diffusion) * 0.5 if fantasy else 0.0
+    set_fac("BR_DiffuseMix", diff_fac)
+    set_mute("BR_FxDiffuseBlur", diff_fac < 1e-4)
     diff_mix = nodes.get("BR_DiffuseMix")
     if diff_mix is not None:
         # Screen blend assumes 0..1 values and flips hues on HDR highlights; Lighten (max) is HDR-safe
@@ -336,9 +354,11 @@ def sync_style(scene: bpy.types.Scene, props) -> None:
         compat.safe_set_param(grade, "lift", ["Lift"], (1.0, 1.0, 1.0))
         compat.safe_set_param(grade, "gamma", ["Gamma"], gamma)
         compat.safe_set_param(grade, "gain", ["Gain"], gain)
+    vig_fac = float(props.fx_vignette) if fantasy else 0.0
     vamt = nodes.get("BR_FxVigAmount")
     if vamt is not None:
-        vamt.inputs[1].default_value = float(props.fx_vignette) if fantasy else 0.0
+        vamt.inputs[1].default_value = vig_fac
+    set_mute("BR_FxVigBlur", vig_fac < 1e-4)
     vmix = nodes.get("BR_VigMixFx")
     if vmix is not None:
         socks = [s for s in vmix.inputs if s.type == "RGBA"]

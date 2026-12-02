@@ -129,7 +129,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     star_glare.name = "BR_StarGlare"
     star_glare.location = (-280, 220)
     compat.safe_set_enum(star_glare, "glare_type", ["STREAKS"])
-    compat.safe_set_enum(star_glare, "quality", ["HIGH", "MEDIUM"])
+    compat.safe_set_enum(star_glare, "quality", ["MEDIUM", "HIGH"])
     compat.safe_set_param(star_glare, "streaks", ["Streaks"], 6)
     compat.safe_set_param(star_glare, "threshold", ["Threshold"], 8.0)
     compat.safe_set_param(star_glare, "fade", ["Fade"], 0.82)
@@ -148,7 +148,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     hal_glare.name = "BR_HalationGlare"
     hal_glare.location = (-280, -260)
     compat.safe_set_enum(hal_glare, "glare_type", ["FOG_GLOW", "BLOOM"])
-    compat.safe_set_enum(hal_glare, "quality", ["HIGH", "MEDIUM"])
+    compat.safe_set_enum(hal_glare, "quality", ["MEDIUM", "HIGH"])
     compat.safe_set_param(hal_glare, "threshold", ["Threshold"], 1.85)
     compat.safe_set_param(hal_glare, "size", ["Size"], 7)
     compat.safe_set_param(hal_glare, "mix", ["Mix"], 1.0)  # Glare-only output
@@ -173,7 +173,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     mist_glare.name = "BR_MistGlare"
     mist_glare.location = (140, -260)
     compat.safe_set_enum(mist_glare, "glare_type", ["BLOOM", "FOG_GLOW"])
-    compat.safe_set_enum(mist_glare, "quality", ["HIGH", "MEDIUM"])
+    compat.safe_set_enum(mist_glare, "quality", ["MEDIUM", "HIGH"])
     compat.safe_set_param(mist_glare, "threshold", ["Threshold"], 1.40)
     compat.safe_set_param(mist_glare, "size", ["Size"], 8)
     compat.safe_set_param(mist_glare, "mix", ["Mix"], 1.0)
@@ -409,7 +409,7 @@ def _set_compare_split(mask_node, split: float) -> None:
     compat.set_mask_shape(mask_node, center=(cx, 0.5), size=(width, 2.0))
 
 
-def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
+def ensure_optics_chain(scene: bpy.types.Scene, context=None, viewport_mode: str | None = "CAMERA") -> bpy.types.Node:
     """Attach the non-destructive `Brender_Optics` nodegroup into the scene compositor."""
     tree, is_v5 = compat.get_or_create_compositor_tree(scene)
     rl, out_node = compat.ensure_compositor_io_nodes(tree, is_v5)
@@ -448,14 +448,23 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None) -> bpy.types.Node:
     if not stage.outputs[0].is_linked:
         tree.links.new(stage.outputs[0], out_img_in)
 
-    if context is not None:
-        compat.enable_viewport_compositor(context, "ALWAYS")
+    if context is not None and viewport_mode is not None:
+        compat.enable_viewport_compositor(context, viewport_mode)
     return stage
+
+
+def _set_mute(nodes, name: str, muted: bool) -> None:
+    nd = nodes.get(name)
+    if nd is not None:
+        nd.mute = bool(muted)
 
 
 def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     """Push Brender UI sliders live into the `Brender_Optics` node group."""
-    stage = ensure_optics_chain(scene, context=context)
+    vp_mode = getattr(props, "viewport_compositor", "CAMERA")
+    if not bool(getattr(props, "optics_enabled", True)) and getattr(props, "render_style", "PHOTOREAL") == "PHOTOREAL":
+        vp_mode = "DISABLED"
+    stage = ensure_optics_chain(scene, context=context, viewport_mode=vp_mode)
     from . import exposure
 
     if exposure.in_osd_mode(scene):
@@ -466,35 +475,55 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     if ng is None:
         return
     nodes = ng.nodes
+    tier = getattr(props, "quality_tier", "PRODUCTION")
+    glare_q = ["HIGH", "MEDIUM"] if tier == "CINEMA_ULTRA" else ["MEDIUM", "HIGH"]
 
     # 1. Lens distortion & chromatic aberration (subtle at low values, authentic wide-angle dashcam at 0.5-0.8!)
+    dist_val = float(getattr(props, "opt_distortion", 0.08)) * 0.11
+    ca_val = float(getattr(props, "opt_ca", 0.10)) * 0.032
     lens = nodes.get("BR_LensDist")
     if lens is not None:
-        dist_val = float(getattr(props, "opt_distortion", 0.08)) * 0.11
-        ca_val = float(getattr(props, "opt_ca", 0.10)) * 0.032
         compat.safe_set_param(lens, "distort", ["Distortion", "Distort"], dist_val)
         compat.safe_set_param(lens, "dispersion", ["Dispersion"], ca_val)
+        lens.mute = abs(dist_val) < 1e-5 and ca_val < 1e-5
 
     # 2. Radial Optical Lens MTF Falloff (sharp center -> gentle corner softness)
+    soft_val = float(getattr(props, "opt_softness", 0.12))
     soft_amt = nodes.get("BR_SoftAmount")
     if soft_amt is not None:
-        soft_amt.inputs[1].default_value = float(getattr(props, "opt_softness", 0.12)) * 0.55
+        soft_amt.inputs[1].default_value = soft_val * 0.55
+    _set_mute(nodes, "BR_SoftBlur", soft_val < 1e-4)
+    _set_mute(nodes, "BR_EdgeBlur", soft_val < 1e-4)
 
     # 2b. Ultra-subtle Specular Aperture Diffraction Glints (only on extreme sunlight glints > 8.0)
+    hal_in = float(getattr(props, "opt_halation", 0.16))
+    mist_in = float(getattr(props, "opt_mist", 0.20))
+    star_val = min(0.04, (hal_in + mist_in) * 0.04)
     star_add = nodes.get("BR_StarAdd")
     if star_add is not None:
-        glint = (float(getattr(props, "opt_halation", 0.16)) + float(getattr(props, "opt_mist", 0.20))) * 0.04
-        star_add.inputs[0].default_value = min(0.04, glint)
+        star_add.inputs[0].default_value = star_val
+    star_glare = nodes.get("BR_StarGlare")
+    if star_glare is not None:
+        compat.safe_set_enum(star_glare, "quality", glare_q)
+        star_glare.mute = star_val < 1e-4 or tier == "LIGHTWEIGHT"
 
     # 3. Physical red-orange halation (restrained so whites stay crystal clean)
     hal_add = nodes.get("BR_HalationAdd")
     if hal_add is not None:
-        hal_add.inputs[0].default_value = float(getattr(props, "opt_halation", 0.12)) * 0.30
+        hal_add.inputs[0].default_value = hal_in * 0.30
+    hal_glare = nodes.get("BR_HalationGlare")
+    if hal_glare is not None:
+        compat.safe_set_enum(hal_glare, "quality", glare_q)
+        hal_glare.mute = hal_in < 1e-4
 
     # 4. Black Pro-Mist bloom (subtle highlight sheen, never muddy haze)
     mist_add = nodes.get("BR_MistAdd")
     if mist_add is not None:
-        mist_add.inputs[0].default_value = float(getattr(props, "opt_mist", 0.14)) * 0.24
+        mist_add.inputs[0].default_value = mist_in * 0.24
+    mist_glare = nodes.get("BR_MistGlare")
+    if mist_glare is not None:
+        compat.safe_set_enum(mist_glare, "quality", glare_q)
+        mist_glare.mute = mist_in < 1e-4
 
     # 5. Neutral Color-Accurate Sensor Tone Curve (micro-contrast with ZERO artificial sepia/orange cast!)
     grade = nodes.get("BR_ColorGrade")
@@ -508,21 +537,28 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
         compat.safe_set_param(grade, "gain", ["Gain"], (gain, gain, gain))
 
     # 6. Vignette (subtle optical natural falloff, never heavy dark borders)
+    vig_val = float(getattr(props, "opt_vignette", 0.12))
     vig_mix = nodes.get("BR_VigMix")
     if vig_mix is not None:
-        vig_mix.inputs[0].default_value = float(getattr(props, "opt_vignette", 0.12)) * 0.38
+        vig_mix.inputs[0].default_value = vig_val * 0.38
+    _set_mute(nodes, "BR_VigBlur", vig_val < 1e-4)
 
     # 6b. Real Lo-Fi Sensor / Cheap-Camera ISP roughness (0.0 = pristine studio, 0.6-1.0 = dashcam/bodycam)
+    lofi_val = max(0.0, min(1.0, float(getattr(props, "opt_lofi_sensor", 0.0))))
     lofi_mix = nodes.get("BR_LoFiMix")
     if lofi_mix is not None:
-        lofi_val = max(0.0, min(1.0, float(getattr(props, "opt_lofi_sensor", 0.0))))
         lofi_mix.inputs[0].default_value = lofi_val * 0.62
+    _set_mute(nodes, "BR_LoFiSoft", lofi_val < 1e-4)
+    _set_mute(nodes, "BR_LoFiSharp", lofi_val < 1e-4)
 
     # 7. Luminance-weighted sensor grain (ultra-fine real CMOS grain, scales strongly for lo-fi/high-ISO!)
+    grain_in = float(getattr(props, "opt_grain", 0.08))
     grain_amt = nodes.get("BR_GrainAmount")
     if grain_amt is not None:
-        lofi_boost = 1.0 + float(getattr(props, "opt_lofi_sensor", 0.0)) * 0.95
-        grain_amt.inputs[1].default_value = min(0.42, float(getattr(props, "opt_grain", 0.08)) * 0.15 * lofi_boost)
+        lofi_boost = 1.0 + lofi_val * 0.95
+        grain_amt.inputs[1].default_value = min(0.42, grain_in * 0.15 * lofi_boost)
+    _set_mute(nodes, "BR_GrainNoise", grain_in < 1e-4)
+    _set_mute(nodes, "BR_GrainTex", grain_in < 1e-4)
 
     grain_noise = nodes.get("BR_GrainNoise")
     if grain_noise is not None:
@@ -540,9 +576,12 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
 
     # 7b. CCTV IR night mode & compression (only while CCTV effects are enabled)
     cctv_on = bool(getattr(props, "cctv_enabled", False))
+    ir_on = bool(cctv_on and getattr(props, "cctv_ir_night", False))
     ir_mix = nodes.get("BR_IRMix")
     if ir_mix is not None:
-        ir_mix.inputs[0].default_value = 1.0 if (cctv_on and getattr(props, "cctv_ir_night", False)) else 0.0
+        ir_mix.inputs[0].default_value = 1.0 if ir_on else 0.0
+    _set_mute(nodes, "BR_IRLuma", not ir_on)
+    _set_mute(nodes, "BR_IRTint", not ir_on)
     comp = max(0.0, min(1.0, float(getattr(props, "cctv_compression", 0.0)))) if cctv_on else 0.0
     block_mix = nodes.get("BR_CompBlockMix")
     if block_mix is not None:
@@ -554,6 +593,8 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
     if comp_pix is not None:
         res_scale = scene.render.resolution_y * scene.render.resolution_percentage / 100.0 / 1080.0
         compat.safe_set_param(comp_pix, "pixel_size", ["Size"], max(2, int(round(5 * res_scale))))
+        comp_pix.mute = comp < 1e-4
+    _set_mute(nodes, "BR_CompPosterize", comp < 1e-4)
 
     # 9. Before / After compare split
     cmp_amt = nodes.get("BR_CompareAmount")

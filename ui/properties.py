@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import bpy
 from bpy.props import (
     BoolProperty,
@@ -33,6 +35,17 @@ from ..core.presets import (
 )
 
 _GUARD = {"updating": False}
+
+
+@contextmanager
+def suspend_updates():
+    """Temporarily suppress live property callbacks during batch preset writes."""
+    prev = _GUARD["updating"]
+    _GUARD["updating"] = True
+    try:
+        yield
+    finally:
+        _GUARD["updating"] = prev
 
 
 def _with_guard(fn):
@@ -159,17 +172,20 @@ def _on_fx_particles(self, context):
         fantasy_fx.sync_fx(context.scene, self)
 
 
+@_with_guard
 def _on_render_style(self, context):
     if context and context.scene:
         styles.apply_render_style(context.scene, self, context)
 
 
+@_with_guard
 def _on_toon_preset(self, context):
     styles.apply_toon_preset(self, self.toon_preset)
     if context and context.scene and self.render_style == "TOON":
         styles.sync_style_live(context.scene, self)
 
 
+@_with_guard
 def _on_fantasy_look(self, context):
     styles.apply_fantasy_look(self, self.fantasy_look)
     if context and context.scene and self.render_style == "FANTASY":
@@ -231,9 +247,13 @@ def _on_handheld_preset_change(self, context):
 @_with_guard
 def _on_output_update(self, context):
     if context and context.scene:
+        if self.quality_tier == "LIGHTWEIGHT":
+            self.viewport_compositor = "DISABLED"
         output_pipeline.apply_resolution_and_fps(context.scene, self)
         backend = render_backend.get_backend(self.render_backend_id)
         backend.apply(context.scene, self)
+        if bpy.data.node_groups.get(optics_compositor.OPTICS_GROUP_NAME) is not None:
+            optics_compositor.sync_optics_from_props(context.scene, self, context=context)
 
 
 def _poll_camera(self, obj):
@@ -535,6 +555,16 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
 
     # 3. Optical Realism Chain (live Viewport Compositor)
     optics_enabled: BoolProperty(name="Live Optics", default=True, update=_on_optics_update)
+    viewport_compositor: EnumProperty(
+        name="Viewport Preview",
+        items=[
+            ("CAMERA", "カメラビューのみ / Camera Only", "カメラ視点時のみリアルタイム光学表示（標準・軽量） / Live optics in Camera View only (default, fast)"),
+            ("DISABLED", "オフ（レンダー時のみ・最軽量） / Off (Render Only)", "ビューポート負荷ゼロ。最終レンダー時のみ適用 / Zero viewport overhead; applied on final render"),
+            ("ALWAYS", "常に表示 / Always", "すべての 3D ビューで常時リアルタイム表示 / Always preview in every 3D viewport"),
+        ],
+        default="CAMERA",
+        update=_on_optics_update,
+    )
     optics_master: FloatProperty(
         name="Optical Strength",
         default=1.0,
@@ -676,6 +706,7 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     quality_tier: EnumProperty(
         name="Quality Tier",
         items=[
+            ("LIGHTWEIGHT", "軽量 / Low-Spec PC (32 spp)", "低スペックPC・ノートPC向け。ビューポート最軽量 / Fast & safe for low-spec PCs"),
             ("PREVIEW", "プレビュー / Preview (64 spp)", "確認用の速い設定 / Fast look-development"),
             ("PRODUCTION", "標準 / Standard (256 spp)", "画質と速度のバランス / Balanced final quality"),
             ("CINEMA_ULTRA", "最高品質 / Best (512 spp)", "時間をかけて最高の画質 / Maximum quality, slowest"),

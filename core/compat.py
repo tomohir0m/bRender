@@ -130,16 +130,17 @@ def ensure_compositor_io_nodes(tree, is_v5_group: bool):
     return rl, out_node
 
 
-def enable_viewport_compositor(context, mode: str = "ALWAYS") -> None:
-    """Enable real-time Viewport Compositor in all 3D views of the current screen."""
+def enable_viewport_compositor(context, mode: str = "CAMERA") -> None:
+    """Set real-time Viewport Compositor mode ('DISABLED', 'CAMERA', 'ALWAYS') in all 3D views."""
     try:
         wm = context.window_manager
+        fallbacks = [mode] if mode == "DISABLED" else [mode, "CAMERA", "ALWAYS"]
         for win in wm.windows:
             for area in win.screen.areas:
                 if area.type == "VIEW_3D":
                     for space in area.spaces:
                         if space.type == "VIEW_3D" and hasattr(space.shading, "use_compositor"):
-                            safe_set_enum(space.shading, "use_compositor", [mode, "CAMERA", "ALWAYS"])
+                            safe_set_enum(space.shading, "use_compositor", fallbacks)
     except Exception:
         pass
 
