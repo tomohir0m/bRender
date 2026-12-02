@@ -22,6 +22,7 @@ from ..core import (
     render_backend,
     space_lighting,
     surface_realizer,
+    updater,
 )
 from ..core.i18n import msg
 from . import properties
@@ -555,6 +556,59 @@ class BRENDER_OT_load_preset(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
+# ---------------------------------------------------------------------------
+# Updater & Extension Repository
+# ---------------------------------------------------------------------------
+class BRENDER_OT_check_update(bpy.types.Operator):
+    bl_idname = "brender.check_update"
+    bl_label = "Check for bRender Updates"
+    bl_description = "GitHub から最新の bRender リリースを確認します / Check GitHub for the latest bRender release"
+
+    def execute(self, context):
+        ok, ja, en = updater.start_update_check(force=True, auto_install=False)
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_install_update(bpy.types.Operator):
+    bl_idname = "brender.install_update"
+    bl_label = "Update bRender"
+    bl_description = "最新版の bRender をダウンロードして更新します / Download and install the latest bRender release"
+
+    def execute(self, context):
+        ok, ja, en = updater.install_latest_update()
+        self.report({"INFO" if ok else "ERROR"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_open_releases(bpy.types.Operator):
+    bl_idname = "brender.open_releases"
+    bl_label = "Open bRender Releases"
+    bl_description = "GitHub のリリースページをブラウザで開きます / Open the GitHub releases page in your browser"
+
+    def execute(self, context):
+        state = updater.get_state_snapshot()
+        url = state.latest.release_url if state.latest is not None else updater.RELEASES_PAGE_URL
+        if not url.startswith(f"https://github.com/{updater.REPO_SLUG}/"):
+            url = updater.RELEASES_PAGE_URL
+        bpy.ops.wm.url_open(url=url)
+        return {"FINISHED"}
+
+
+class BRENDER_OT_register_extension_repo(bpy.types.Operator):
+    bl_idname = "brender.register_extension_repo"
+    bl_label = "Add bRender Extension Repository"
+    bl_description = (
+        "Blender 標準のエクステンションリポジトリに bRender を追加します / "
+        "Add the official static bRender repository to Blender's Get Extensions preferences"
+    )
+
+    def execute(self, context):
+        ok, ja, en = updater.register_extension_repo()
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
 CLASSES = (
     BRENDER_OT_apply_camera_profile,
     BRENDER_OT_focus_active,
@@ -586,4 +640,8 @@ CLASSES = (
     BRENDER_OT_job_save,
     BRENDER_OT_fx_add,
     BRENDER_OT_fx_remove_all,
+    BRENDER_OT_check_update,
+    BRENDER_OT_install_update,
+    BRENDER_OT_open_releases,
+    BRENDER_OT_register_extension_repo,
 )

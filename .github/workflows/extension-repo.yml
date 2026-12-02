@@ -1,0 +1,74 @@
+name: Publish Blender Extension Repository
+
+on:
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch latest bRender release zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _site
+          release=$(gh api "repos/${{ github.repository }}/releases/latest")
+          name=$(echo "$release" | jq -r '[.assets[] | select(.name | endswith(".zip"))][0].name')
+          url=$(echo "$release" | jq -r '[.assets[] | select(.name | endswith(".zip"))][0].browser_download_url')
+          if [ -z "$name" ] || [ "$name" = "null" ] || [ -z "$url" ] || [ "$url" = "null" ]; then
+            echo "No .zip asset found in latest release" >&2
+            exit 1
+          fi
+          curl -fsSL "$url" -o "/tmp/$name"
+          # Ensure POSIX '/' path separators inside the zip for all OSes
+          python3 - "/tmp/$name" "_site/$name" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+
+          src_path, dst_path = Path(sys.argv[1]), Path(sys.argv[2])
+          with zipfile.ZipFile(src_path, "r") as src, zipfile.ZipFile(dst_path, "w", zipfile.ZIP_DEFLATED) as dst:
+              for info in src.infolist():
+                  norm = info.filename.replace("\\", "/").lstrip("/")
+                  if not norm or norm.endswith("/") or ".." in Path(norm).parts:
+                      continue
+                  dst.writestr(norm, src.read(info.filename))
+          PY
+
+      - name: Generate Blender extension repository index
+        run: |
+          python3 scripts/generate_extension_repo.py \
+            --repo-dir _site \
+            --repo-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/index.json"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

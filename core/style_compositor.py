@@ -88,7 +88,7 @@ def _rebuild(ng) -> None:
     l.new(post.outputs[0], b)
 
     # --- Toon: comic ink (high-contrast monochrome) ----------------------------------------
-    bw = n.new("CompositorNodeRGBToBW")
+    bw = compat.create_rgb_to_bw_node(ng)
     bw.location = (-800, 300)
     l.new(post_out, bw.inputs[0])
     ink = n.new("CompositorNodePosterize")
@@ -105,12 +105,11 @@ def _rebuild(ng) -> None:
     nrm_edge.location = (-1200, -400)
     compat.safe_set_enum(nrm_edge, "filter_type", ["SOBEL"])
     l.new(g_in.outputs["Normal"], nrm_edge.inputs["Image"])
-    nrm_bw = n.new("CompositorNodeRGBToBW")
+    nrm_bw = compat.create_rgb_to_bw_node(ng)
     nrm_bw.location = (-1020, -400)
     l.new(nrm_edge.outputs[0], nrm_bw.inputs[0])
-    nrm_cut = n.new("CompositorNodeMath")
+    nrm_cut = compat.create_math_node(ng, "GREATER_THAN")
     nrm_cut.name = "BR_EdgeNormalCut"
-    nrm_cut.operation = "GREATER_THAN"
     nrm_cut.location = (-860, -400)
     nrm_cut.inputs[1].default_value = 0.6
     l.new(nrm_bw.outputs[0], nrm_cut.inputs[0])
@@ -122,18 +121,16 @@ def _rebuild(ng) -> None:
     dep_edge.location = (-1200, -620)
     compat.safe_set_enum(dep_edge, "filter_type", ["SOBEL"])
     l.new(dep_norm.outputs[0], dep_edge.inputs["Image"])
-    dep_bw = n.new("CompositorNodeRGBToBW")
+    dep_bw = compat.create_rgb_to_bw_node(ng)
     dep_bw.location = (-1020, -620)
     l.new(dep_edge.outputs[0], dep_bw.inputs[0])
-    dep_cut = n.new("CompositorNodeMath")
+    dep_cut = compat.create_math_node(ng, "GREATER_THAN")
     dep_cut.name = "BR_EdgeDepthCut"
-    dep_cut.operation = "GREATER_THAN"
     dep_cut.location = (-860, -620)
     dep_cut.inputs[1].default_value = 0.08
     l.new(dep_bw.outputs[0], dep_cut.inputs[0])
 
-    edge_max = n.new("CompositorNodeMath")
-    edge_max.operation = "MAXIMUM"
+    edge_max = compat.create_math_node(ng, "MAXIMUM")
     edge_max.location = (-700, -500)
     l.new(nrm_cut.outputs[0], edge_max.inputs[0])
     l.new(dep_cut.outputs[0], edge_max.inputs[1])
@@ -143,10 +140,8 @@ def _rebuild(ng) -> None:
     compat.safe_set_enum(dilate, "mode", ["DISTANCE", "STEP"])
     compat.safe_set_param(dilate, "distance", ["Size"], 0)
     l.new(edge_max.outputs[0], dilate.inputs[0])
-    edge_amt = n.new("CompositorNodeMath")
+    edge_amt = compat.create_math_node(ng, "MULTIPLY", clamp=True)
     edge_amt.name = "BR_EdgeAmount"
-    edge_amt.operation = "MULTIPLY"
-    edge_amt.use_clamp = True
     edge_amt.location = (-380, -500)
     edge_amt.inputs[1].default_value = 0.0
     l.new(dilate.outputs[0], edge_amt.inputs[0])
@@ -177,7 +172,7 @@ def _rebuild(ng) -> None:
     l.new(diff_blur.outputs[0], b)
 
     # --- Fantasy: saturation (HDR-safe: bw + (img - bw) * s; HueSat shifts hue on values > 1) ---------
-    sat_bw = n.new("CompositorNodeRGBToBW")
+    sat_bw = compat.create_rgb_to_bw_node(ng)
     sat_bw.location = (700, 220)
     l.new(diff_out, sat_bw.inputs[0])
     _, _, a, b, sat_diff = _mix(ng, "BR_FxSatDiff", "SUBTRACT", (760, 0), fac=1.0)
@@ -203,16 +198,12 @@ def _rebuild(ng) -> None:
     compat.set_mask_shape(vmask, size=(0.9, 0.85))
     vblur = _blur(n, "BR_FxVigBlur", (1180, -400), 30.0)
     l.new(vmask.outputs[0], vblur.inputs[0])
-    vinv = n.new("CompositorNodeMath")
-    vinv.operation = "SUBTRACT"
-    vinv.use_clamp = True
+    vinv = compat.create_math_node(ng, "SUBTRACT", clamp=True)
     vinv.location = (1360, -400)
     vinv.inputs[0].default_value = 1.0
     l.new(vblur.outputs[0], vinv.inputs[1])
-    vamt = n.new("CompositorNodeMath")
+    vamt = compat.create_math_node(ng, "MULTIPLY", clamp=True)
     vamt.name = "BR_FxVigAmount"
-    vamt.operation = "MULTIPLY"
-    vamt.use_clamp = True
     vamt.location = (1520, -400)
     vamt.inputs[1].default_value = 0.0
     l.new(vinv.outputs[0], vamt.inputs[0])

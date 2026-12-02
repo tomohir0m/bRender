@@ -25,6 +25,7 @@ from ..core import (
     render_backend,
     space_lighting,
     styles,
+    updater,
 )
 from ..core import fantasy_fx
 from ..core.presets import (
@@ -814,8 +815,65 @@ class BrenderAddonPreferences(bpy.types.AddonPreferences):
         description="レンダー開始時に GPU (OptiX/CUDA/HIP/oneAPI/Metal) を自動で使う / Use a GPU automatically when rendering",
         default=True,
     )
+    auto_check_updates: BoolProperty(
+        name="Check for Updates on Startup",
+        description="Blender 起動時に bRender の新しいバージョンを自動で確認します / Automatically check for new bRender releases on startup",
+        default=True,
+    )
+    auto_install_updates: BoolProperty(
+        name="Install Updates Automatically",
+        description="新しいバージョンが見つかったら自動でダウンロード・インストールします (次回起動時に反映) / Automatically download and install new releases when found (applied after restart)",
+        default=False,
+    )
 
     def draw(self, context):
         layout = self.layout
+        tr = i18n.tr
         layout.prop(self, "language")
         layout.prop(self, "auto_gpu")
+
+        box = layout.box()
+        state = updater.get_state_snapshot()
+        header = box.row()
+        header.label(text=f"{tr('upd_section', context)} (v{state.current_version})", icon="FILE_REFRESH")
+
+        col = box.column(align=True)
+        col.prop(self, "auto_check_updates", text=tr("upd_auto_check", context))
+        sub = col.column(align=True)
+        sub.enabled = self.auto_check_updates
+        sub.prop(self, "auto_install_updates", text=tr("upd_auto_install", context))
+
+        if state.status == "checking":
+            box.label(text=tr("upd_checking", context), icon="SORTTIME")
+        elif state.status == "installing":
+            box.label(text=tr("upd_installing", context), icon="SORTTIME")
+        elif state.status == "update_available" and state.latest is not None:
+            box.label(text=f"{tr('upd_available', context)}: v{state.latest.version}", icon="INFO")
+        elif state.status == "updated" and state.updated_version:
+            box.label(text=f"v{state.updated_version} — {tr('upd_restart', context)}", icon="CHECKMARK")
+        elif state.status == "up_to_date":
+            box.label(text=tr("upd_up_to_date", context), icon="CHECKMARK")
+        elif state.status == "offline":
+            box.label(text=tr("upd_offline", context), icon="ERROR")
+            if hasattr(bpy.ops, "extensions") and hasattr(bpy.ops.extensions, "userpref_show_online"):
+                box.operator("extensions.userpref_show_online", text=tr("upd_enable_online", context), icon="INTERNET")
+        elif state.status == "error":
+            err = state.error_ja if i18n.is_ja(context) else state.error_en
+            if err:
+                box.label(text=err[:120], icon="ERROR")
+
+        row = box.row(align=True)
+        row.operator("brender.check_update", text=tr("upd_check_now", context), icon="FILE_REFRESH")
+        if state.status == "update_available" and state.latest is not None:
+            row.operator("brender.install_update", text=tr("upd_install_now", context), icon="IMPORT")
+        row.operator("brender.open_releases", text=tr("upd_releases", context), icon="URL")
+
+        repo_row = box.row(align=True)
+        if updater.is_extension_repo_registered():
+            repo_row.label(text=tr("upd_repo_registered", context), icon="CHECKMARK")
+        else:
+            repo_row.operator(
+                "brender.register_extension_repo",
+                text=tr("upd_repo_register", context),
+                icon="PACKAGE",
+            )

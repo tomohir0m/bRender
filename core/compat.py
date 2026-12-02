@@ -200,6 +200,42 @@ def create_color_mix_node(tree, blend_type: str = "MIX", clamp: bool = True):
     return node, node.inputs[0], node.inputs[1], node.inputs[2], node.outputs[0]
 
 
+def create_math_node(tree, operation: str = "ADD", clamp: bool = False):
+    """Create a Math node across Blender 4.2-4.5 (`CompositorNodeMath`) and 5.0+ (`ShaderNodeMath`)."""
+    use_legacy_comp = (
+        getattr(tree, "bl_idname", "") == "CompositorNodeTree"
+        and blender_version() < (5, 0, 0)
+    )
+    order = ("CompositorNodeMath", "ShaderNodeMath") if use_legacy_comp else ("ShaderNodeMath", "CompositorNodeMath")
+    last_err = None
+    for bl_idname in order:
+        try:
+            node = tree.nodes.new(bl_idname)
+            safe_set_enum(node, "operation", [operation, "ADD"])
+            if hasattr(node, "use_clamp"):
+                node.use_clamp = clamp
+            return node
+        except Exception as exc:
+            last_err = exc
+    raise last_err
+
+
+def create_rgb_to_bw_node(tree):
+    """Create an RGB-to-BW node across Blender 4.2-4.5 (`CompositorNodeRGBToBW`) and 5.0+ (`ShaderNodeRGBToBW`)."""
+    use_legacy_comp = (
+        getattr(tree, "bl_idname", "") == "CompositorNodeTree"
+        and blender_version() < (5, 0, 0)
+    )
+    order = ("CompositorNodeRGBToBW", "ShaderNodeRGBToBW") if use_legacy_comp else ("ShaderNodeRGBToBW", "CompositorNodeRGBToBW")
+    last_err = None
+    for bl_idname in order:
+        try:
+            return tree.nodes.new(bl_idname)
+        except Exception as exc:
+            last_err = exc
+    raise last_err
+
+
 def ensure_fcurves(id_block, action_name: str):
     """Return `(action, fcurves_collection)` safely across Blender 4.2-4.3 and 4.4+/5.x Slotted Actions."""
     anim = id_block.animation_data

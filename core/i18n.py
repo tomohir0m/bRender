@@ -160,6 +160,22 @@ STRINGS: dict[str, tuple[str, str]] = {
     # Presets JSON
     "preset_save": ("設定を保存 (JSON)", "Save Settings (JSON)"),
     "preset_load": ("設定を読み込み (JSON)", "Load Settings (JSON)"),
+    # Updater & extension repository
+    "upd_section": ("アップデート", "Updates"),
+    "upd_available": ("新しいバージョンがあります", "Update available"),
+    "upd_install_now": ("今すぐ更新", "Update Now"),
+    "upd_check_now": ("更新を確認", "Check for Updates"),
+    "upd_checking": ("更新を確認中…", "Checking for updates..."),
+    "upd_installing": ("更新をインストール中…", "Installing update..."),
+    "upd_up_to_date": ("最新バージョンです", "Up to date"),
+    "upd_restart": ("更新済み (Blender を再起動)", "Updated (restart Blender)"),
+    "upd_releases": ("変更履歴", "Release Notes"),
+    "upd_offline": ("オンラインアクセスが無効です", "Online Access is disabled"),
+    "upd_enable_online": ("ネットワーク設定を開く", "Open Network Settings"),
+    "upd_auto_check": ("起動時に更新を自動確認", "Check for updates on startup"),
+    "upd_auto_install": ("見つかったら自動で更新", "Install updates automatically"),
+    "upd_repo_register": ("Blender 標準リポジトリを登録", "Add Blender Extension Repository"),
+    "upd_repo_registered": ("Blender 標準リポジトリ登録済み", "Blender Extension Repository registered"),
 }
 
 

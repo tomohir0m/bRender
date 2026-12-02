@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "brender"
-version = "0.5.4"
+version = "0.5.5"
 name = "bRender — Photoreal Camera & LookDev Studio"
 tagline = "Photoreal camera, optics, lighting & motion studio"
 maintainer = "tomohir0m"
@@ -18,3 +18,4 @@ license = [
 
 [permissions]
 files = "Save/load custom bRender JSON presets and render output files"
+network = "Check for bRender updates and download new releases from GitHub"
