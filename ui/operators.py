@@ -595,6 +595,16 @@ class BRENDER_OT_open_releases(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BRENDER_OT_open_website(bpy.types.Operator):
+    bl_idname = "brender.open_website"
+    bl_label = "Open bRender GitHub"
+    bl_description = "bRender の GitHub リポジトリをブラウザで開きます / Open the bRender GitHub repository in your browser"
+
+    def execute(self, context):
+        bpy.ops.wm.url_open(url=updater.REPO_URL)
+        return {"FINISHED"}
+
+
 class BRENDER_OT_register_extension_repo(bpy.types.Operator):
     bl_idname = "brender.register_extension_repo"
     bl_label = "Add bRender Extension Repository"
@@ -643,5 +653,6 @@ CLASSES = (
     BRENDER_OT_check_update,
     BRENDER_OT_install_update,
     BRENDER_OT_open_releases,
+    BRENDER_OT_open_website,
     BRENDER_OT_register_extension_repo,
 )

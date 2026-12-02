@@ -338,8 +338,9 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     ui_mode: EnumProperty(
         name="UI Mode",
         items=[
-            ("SIMPLE", "シンプル / Simple", "3ステップの簡単スタジオ操作"),
-            ("CUSTOM", "カスタム / Custom", "物理パラメータをすべて詳細調整"),
+            ("SIMPLE", "シンプル / Simple", "3ステップの簡単スタジオ操作 / 3-step studio workflow"),
+            ("CUSTOM", "カスタム / Custom", "物理パラメータをすべて詳細調整 / Full physical parameter controls"),
+            ("SETTINGS", "設定 / Settings", "バージョン情報・アップデート確認・言語設定 / Version info, updates & language"),
         ],
         default="SIMPLE",
     )
@@ -798,6 +799,10 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
     queue_index: IntProperty(default=0)
 
 
+def _on_language_update(self, context):
+    updater.tag_redraw()
+
+
 class BrenderAddonPreferences(bpy.types.AddonPreferences):
     bl_idname = i18n.ADDON_ID
 
@@ -809,6 +814,7 @@ class BrenderAddonPreferences(bpy.types.AddonPreferences):
             ("AUTO", "Auto / 自動", "Follow Blender's interface language"),
         ],
         default="JA",
+        update=_on_language_update,
     )
     auto_gpu: BoolProperty(
         name="Auto GPU",
@@ -829,8 +835,8 @@ class BrenderAddonPreferences(bpy.types.AddonPreferences):
     def draw(self, context):
         layout = self.layout
         tr = i18n.tr
-        layout.prop(self, "language")
-        layout.prop(self, "auto_gpu")
+        layout.prop(self, "language", text=tr("lang_toggle", context))
+        layout.prop(self, "auto_gpu", text=tr("settings_auto_gpu", context))
 
         box = layout.box()
         state = updater.get_state_snapshot()

@@ -26,6 +26,7 @@ import bpy
 from . import i18n
 
 REPO_SLUG = "tomohir0m/bRender"
+REPO_URL = f"https://github.com/{REPO_SLUG}"
 EXTENSION_ID = "brender"
 EXTENSION_REPO_MODULE = "brender_repo"
 EXTENSION_REPO_NAME = "bRender"
@@ -147,7 +148,7 @@ def get_state_snapshot() -> UpdaterState:
         )
 
 
-def _tag_redraw() -> None:
+def tag_redraw() -> None:
     try:
         wm = bpy.context.window_manager
         if wm is None:
@@ -158,6 +159,9 @@ def _tag_redraw() -> None:
                     area.tag_redraw()
     except Exception:
         pass
+
+
+_tag_redraw = tag_redraw
 
 
 def _cache_file_path() -> Path | None:
@@ -637,8 +641,11 @@ def _startup_check_timer():
 
 def register_handlers() -> None:
     global _STARTUP_TIMER_ACTIVE, _AUTO_INSTALL_TRIGGERED
+    last_ts = _read_last_checked()
     with _LOCK:
         _STATE.current_version = get_current_version()
+        if last_ts > _STATE.last_checked_at:
+            _STATE.last_checked_at = last_ts
     _AUTO_INSTALL_TRIGGERED = False
     if bpy.app.background:
         return
