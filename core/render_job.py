@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -38,6 +39,30 @@ PROP_KEY = "brender_job"
 FRAME_HEAD = "BRJOB1"
 FRAME_TAIL = "BRJOBEND"
 _SKIP_IMAGE_TYPES = {"RENDER_RESULT", "COMPOSITING", "VIEWER"}
+_ESSENTIALS_BASENAMES = {
+    "geometry_nodes_essentials.blend",
+    "smooth_by_angle.blend",
+    "procedural_hair_node_assets.blend",
+    "compositing_nodes_essentials.blend",
+    "shader_nodes_essentials.blend",
+}
+_RENDER_DATA_COLLS = (
+    "objects",
+    "meshes",
+    "materials",
+    "node_groups",
+    "collections",
+    "worlds",
+    "lights",
+    "cameras",
+    "images",
+    "actions",
+    "armatures",
+    "curves",
+    "fonts",
+    "sounds",
+    "volumes",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +110,193 @@ def _abs(path: str, lib=None) -> str:
     return os.path.normpath(bpy.path.abspath(path, library=lib)) if path else ""
 
 
+def _strip_blend_suffix(name: str) -> str:
+    """'geometry_nodes_essentials.blend.001' -> 'geometry_nodes_essentials.blend'."""
+    return re.sub(r"\.\d{3,}$", "", (name or "").lower())
+
+
+def _is_builtin_essentials_library(lib) -> bool:
+    """True for Blender's built-in Essentials asset libraries (Smooth by Angle, Hair, Brushes, etc.)."""
+    fp = (getattr(lib, "filepath", "") or "").replace("\\", "/").lower()
+    if "/datafiles/assets/" in fp:
+        return True
+    base = _strip_blend_suffix(os.path.basename(fp) or getattr(lib, "name", ""))
+    if base in _ESSENTIALS_BASENAMES:
+        return True
+    if base.startswith("essentials_brushes-") and base.endswith(".blend"):
+        return True
+    return base.endswith("_essentials.blend")
+
+
+def _find_builtin_asset_blends() -> list[str]:
+    roots = []
+    for scope in ("LOCAL", "SYSTEM"):
+        try:
+            r = bpy.utils.resource_path(scope)
+            if r:
+                d = os.path.join(r, "datafiles", "assets")
+                if os.path.isdir(d) and d not in roots:
+                    roots.append(d)
+        except Exception:
+            pass
+    found = []
+    for root in roots:
+        for dirpath, _dirs, files in os.walk(root):
+            for fname in sorted(files):
+                low = fname.lower()
+                if low.endswith(".blend") and not low.startswith("essentials_brushes-"):
+                    found.append(os.path.join(dirpath, fname))
+    return found
+
+
+def _load_local_builtin_node_group(name: str):
+    """Append a local copy of a built-in Essentials node group (e.g. 'Smooth by Angle') if available."""
+    for blend_path in _find_builtin_asset_blends():
+        try:
+            with bpy.data.libraries.load(blend_path, link=False) as (data_from, data_to):
+                if name in data_from.node_groups:
+                    data_to.node_groups = [name]
+                else:
+                    continue
+            if data_to.node_groups:
+                return data_to.node_groups[0]
+        except Exception:
+            continue
+    return None
+
+
+def _builtin_has_node_group(name: str) -> bool:
+    for blend_path in _find_builtin_asset_blends():
+        try:
+            with bpy.data.libraries.load(blend_path, link=False) as (data_from, _data_to):
+                if name in data_from.node_groups:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _library_used_ids(lib) -> list[tuple[str, object]]:
+    used = []
+    for coll_name in _RENDER_DATA_COLLS:
+        coll = getattr(bpy.data, coll_name, None)
+        if coll is None:
+            continue
+        for idb in coll:
+            if idb.library == lib and idb.users > 0:
+                used.append((coll_name, idb))
+    return used
+
+
+def _essentials_can_be_localized(lib) -> bool:
+    """True when all active datablocks from this Essentials library can be embedded locally in job.blend."""
+    used = _library_used_ids(lib)
+    if not used:
+        return True
+    for coll_name, idb in used:
+        if coll_name != "node_groups":
+            return False
+        if getattr(idb, "is_missing", False) and not _builtin_has_node_group(idb.name):
+            return False
+    return True
+
+
+def _iter_local_node_trees(skip_trees: set):
+    for ng in bpy.data.node_groups:
+        if ng.library is None and ng not in skip_trees:
+            yield ng
+    for coll in (bpy.data.materials, bpy.data.worlds, bpy.data.lights):
+        for item in coll:
+            nt = getattr(item, "node_tree", None)
+            if item.library is None and nt is not None:
+                yield nt
+    for sc in bpy.data.scenes:
+        if sc.library is not None:
+            continue
+        for attr in ("node_tree", "compositing_node_group"):
+            nt = getattr(sc, attr, None)
+            if nt is not None:
+                yield nt
+
+
+def localize_essentials(permanent: bool = False) -> dict:
+    """Replace linked Blender Essentials node groups (e.g. Shade Auto Smooth's 'Smooth by Angle')
+    with local copies so job.blend has zero OS/version-specific links to geometry_nodes_essentials.blend.
+
+    When `permanent=False`, returns a state dict for `restore_essentials()` so the open file stays unchanged.
+    """
+    copies: dict[object, object] = {}
+    swaps: list[tuple[object, str, object]] = []
+    fake_users: list[tuple[object, bool]] = []
+
+    def get_local(ng):
+        if ng is None or ng.library is None or not _is_builtin_essentials_library(ng.library):
+            return None
+        if ng in copies:
+            return copies[ng]
+        if getattr(ng, "is_missing", False):
+            local_ng = _load_local_builtin_node_group(ng.name)
+            if local_ng is None:
+                return None
+        else:
+            local_ng = ng.copy()
+        copies[ng] = local_ng
+        # Recursively localize nested Essentials node groups inside the copy
+        for node in getattr(local_ng, "nodes", ()):
+            sub = getattr(node, "node_tree", None)
+            if sub is not None:
+                sub_local = get_local(sub)
+                if sub_local is not None:
+                    node.node_tree = sub_local
+        if ng.use_fake_user:
+            fake_users.append((ng, True))
+            ng.use_fake_user = False
+        return local_ng
+
+    for obj in bpy.data.objects:
+        if obj.library is not None:
+            continue
+        for mod in getattr(obj, "modifiers", ()):
+            if mod.type == "NODES" and getattr(mod, "node_group", None) is not None:
+                local_ng = get_local(mod.node_group)
+                if local_ng is not None:
+                    if not permanent:
+                        swaps.append((mod, "node_group", mod.node_group))
+                    mod.node_group = local_ng
+
+    skip = set(copies.values())
+    for nt in list(_iter_local_node_trees(skip)):
+        for node in getattr(nt, "nodes", ()):
+            sub = getattr(node, "node_tree", None)
+            if sub is not None:
+                local_ng = get_local(sub)
+                if local_ng is not None:
+                    if not permanent:
+                        swaps.append((node, "node_tree", sub))
+                    node.node_tree = local_ng
+
+    return {"copies": list(copies.values()), "swaps": swaps, "fake_users": fake_users}
+
+
+def restore_essentials(state: dict) -> None:
+    """Undo `localize_essentials(permanent=False)` so the user's open file is untouched."""
+    for owner, attr, orig in state.get("swaps", ()):
+        try:
+            setattr(owner, attr, orig)
+        except Exception:
+            pass
+    for ng, orig_fake in state.get("fake_users", ()):
+        try:
+            ng.use_fake_user = orig_fake
+        except Exception:
+            pass
+    for local_ng in state.get("copies", ()):
+        try:
+            bpy.data.node_groups.remove(local_ng)
+        except Exception:
+            pass
+
+
 def check_assets() -> dict:
     """Report everything that would be missing on a render server."""
     unpacked, missing = [], []
@@ -97,7 +309,15 @@ def check_assets() -> dict:
         (unpacked if os.path.exists(path) else missing).append(img.name)
     fonts = [f.name for f in bpy.data.fonts if f.filepath != "<builtin>" and f.packed_file is None]
     sounds = [s.name for s in bpy.data.sounds if s.packed_file is None]
-    libraries = [lib.name for lib in bpy.data.libraries if lib.packed_file is None]
+    libraries = []
+    for lib in bpy.data.libraries:
+        if lib.packed_file is not None:
+            continue
+        if not _library_used_ids(lib):
+            continue  # orphan / brush-only library: Blender won't need it on the server
+        if _is_builtin_essentials_library(lib) and _essentials_can_be_localized(lib):
+            continue  # automatically embedded locally into job.blend by save_job_copy()
+        libraries.append(lib.name)
     caches = [c.name for c in bpy.data.cache_files]
     volumes = [v.name for v in bpy.data.volumes if v.packed_file is None]
     disk_caches = []
@@ -357,12 +577,13 @@ def read_from_file_data() -> tuple[bpy.types.Scene, dict] | tuple[None, None]:
 
 
 def save_job_copy(context, filepath: str) -> dict:
-    """Pre-flight, pack, embed and save a *copy* of the open file for the render server.
+    """Pre-flight, pack, localize built-in Essentials assets, embed and save a *copy* for the render server.
 
-    The open file is left as it was (packing is undone, the job property removed)."""
+    The open file is left as it was (packing & localization are undone, the job property removed)."""
     scene = context.scene
     props = scene.brender
     packed_items = pack_resources() if props.job_pack else []
+    essentials_state = localize_essentials(permanent=False)
     try:
         report = check_assets()
         manifest = build_manifest(scene, props, report, packed=bool(props.job_pack))
@@ -370,6 +591,7 @@ def save_job_copy(context, filepath: str) -> dict:
         bpy.ops.wm.save_as_mainfile(filepath=filepath, copy=True, compress=bool(props.job_compress), relative_remap=True)
     finally:
         remove(scene)
+        restore_essentials(essentials_state)
         restore_packing(packed_items)
     return manifest
 
@@ -381,6 +603,8 @@ def apply_job(manifest: dict, task_index: int = 0) -> bpy.types.Scene:
     """Configure the file for one task of the job. Returns the scene to render."""
     if manifest.get("protocol") != PROTOCOL or int(manifest.get("version", 0)) > VERSION:
         raise ValueError("unsupported job protocol / version")
+    # Repair any broken/cross-version built-in Essentials links (e.g. Shade Auto Smooth from older job files)
+    localize_essentials(permanent=True)
     scene = bpy.data.scenes.get(manifest["scene"]) or bpy.context.scene
     if bpy.context.window is not None:
         bpy.context.window.scene = scene

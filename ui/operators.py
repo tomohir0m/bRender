@@ -501,11 +501,11 @@ class BRENDER_OT_job_save(bpy.types.Operator, ExportHelper):
         scene = context.scene
         props = scene.brender
         tasks = render_job.collect_tasks(scene, props)
-        issues = render_job.blocking_issues(render_job.check_assets(), tasks)
         if not tasks:
             self.report({"ERROR"}, msg(context, "レンダーするカメラがありません", "No camera to render"))
             return {"CANCELLED"}
         manifest = render_job.save_job_copy(context, self.filepath)
+        issues = render_job.blocking_issues(manifest["assets"], tasks)
         frames = manifest["stats"]["frames_total"]
         text = msg(
             context,
