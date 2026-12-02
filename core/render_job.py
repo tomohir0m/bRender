@@ -205,13 +205,76 @@ def _task(i, cam_name, kind, scene, frames):
     return t
 
 
+# サーバーでの画質。ノイズ除去を前提に、サンプル数とノイズの許容値を抑えて速く仕上げる。
+SERVER_QUALITY = {
+    "STANDARD": {"samples": 128, "adaptive_threshold": 0.02, "caustics": False},
+    "FAST": {"samples": 64, "adaptive_threshold": 0.05, "caustics": False},
+}
+# 目安の計算用（実測：T4 で 1920x1080・256spp・コースティクス・モーションブラーの重いシーンが約 180 秒/フレーム）
+_SECONDS_PER_UNIT = {"T4": 0.174, "RTX 4090": 0.025}
+
+
+def server_render_settings(scene, props) -> dict:
+    """サーバーで使うサンプル数・ノイズの許容値・コースティクス（Cycles のとき）。"""
+    if scene.render.engine != "CYCLES":
+        return {}
+    c = scene.cycles
+    current = {
+        "samples": int(c.samples),
+        "adaptive_threshold": round(float(getattr(c, "adaptive_threshold", 0.01) or 0.01), 4),
+        "caustics": bool(getattr(c, "caustics_reflective", False) or getattr(c, "caustics_refractive", False)),
+    }
+    quality = SERVER_QUALITY.get(getattr(props, "job_quality", "STANDARD"))
+    if quality is None:
+        return current
+    return {
+        "samples": min(current["samples"], quality["samples"]),
+        "adaptive_threshold": max(current["adaptive_threshold"], quality["adaptive_threshold"]),
+        "caustics": current["caustics"] and quality["caustics"],
+    }
+
+
+def estimate_job(scene, props) -> dict | None:
+    """おおよその所要時間（シーンの重さで大きく変わる目安）。"""
+    if scene.render.engine != "CYCLES":
+        return None
+    tasks = collect_tasks(scene, props)
+    frames = sum(
+        (t["frames"][1] - t["frames"][0]) // max(1, t["frames"][2]) + 1 if t["type"] == "animation" else 1 for t in tasks
+    )
+    if not frames:
+        return None
+    r = scene.render
+    megapixels = r.resolution_x * r.resolution_y * (r.resolution_percentage / 100) ** 2 / 1_000_000
+    settings = server_render_settings(scene, props)
+    unit = megapixels * settings["samples"] * (1.5 if r.use_motion_blur else 1.0) * (1.3 if settings["caustics"] else 1.0)
+    # ノイズの許容値が緩いほど早く打ち切られる（0.01 を基準に、緩いほど短くなる）
+    unit *= min(1.0, (0.01 / max(0.001, settings["adaptive_threshold"])) ** 0.5)
+    t4 = frames * unit * _SECONDS_PER_UNIT["T4"] / 60
+    fast = frames * unit * _SECONDS_PER_UNIT["RTX 4090"] / 60
+
+    def fmt(minutes: float, ja: bool) -> str:
+        if minutes >= 90:
+            return f"約 {minutes / 60:.1f} 時間" if ja else f"~{minutes / 60:.1f} h"
+        return f"約 {max(1, round(minutes))} 分" if ja else f"~{max(1, round(minutes))} min"
+
+    return {
+        "minutes_t4": t4,
+        "minutes_fast": fast,
+        "heavy": t4 > 120,
+        "label_ja": f"目安: {fmt(fast, True)} (速い GPU) / {fmt(t4, True)} (T4)・{frames} フレーム・{settings['samples']} spp",
+        "label_en": f"Estimate: {fmt(fast, False)} (fast GPU) / {fmt(t4, False)} (T4), {frames} frames, {settings['samples']} spp",
+    }
+
+
 def build_manifest(scene, props, asset_report: dict | None = None, packed: bool = False) -> dict:
     r = scene.render
     engine = r.engine
     tasks = collect_tasks(scene, props)
     samples = None
+    cycles_settings = server_render_settings(scene, props)
     if engine == "CYCLES":
-        samples = int(scene.cycles.samples)
+        samples = cycles_settings["samples"]
     elif hasattr(scene, "eevee"):
         samples = int(getattr(scene.eevee, "taa_render_samples", 0))
     frames_total = sum(
@@ -251,6 +314,10 @@ def build_manifest(scene, props, asset_report: dict | None = None, packed: bool 
             "denoise": bool(getattr(scene.cycles, "use_denoising", False)) if engine == "CYCLES" else None,
             "motion_blur": bool(r.use_motion_blur),
             "film_transparent": bool(r.film_transparent),
+            # Cycles のとき：サーバーでの画質（追加項目。古い作業マシンは無視する）
+            "quality": getattr(props, "job_quality", "STANDARD") if engine == "CYCLES" else None,
+            "adaptive_threshold": cycles_settings.get("adaptive_threshold"),
+            "caustics": cycles_settings.get("caustics"),
         },
         "output": output,
         "brender": brender_snapshot(props),
@@ -342,6 +409,16 @@ def apply_job(manifest: dict, task_index: int = 0) -> bpy.types.Scene:
             scene.eevee.taa_render_samples = rnd["samples"]
     if rnd["engine"] == "CYCLES" and rnd.get("denoise") is not None:
         scene.cycles.use_denoising = rnd["denoise"]
+    if rnd["engine"] == "CYCLES":
+        c = scene.cycles
+        if rnd.get("adaptive_threshold") is not None:
+            c.use_adaptive_sampling = True
+            c.adaptive_threshold = float(rnd["adaptive_threshold"])
+        if rnd.get("caustics") is False:
+            if hasattr(c, "caustics_reflective"):
+                c.caustics_reflective = False
+            if hasattr(c, "caustics_refractive"):
+                c.caustics_refractive = False
     if task["type"] == "still":
         scene.frame_set(task["frame"])
     else:

@@ -467,6 +467,12 @@ class BRENDER_OT_job_check(bpy.types.Operator):
             lines.append(msg(context, f"同梱する外部ファイル: {n_unpacked} 件", f"External files to pack: {n_unpacked}")
                          if props.job_pack else
                          msg(context, f"同梱されていない外部ファイル: {n_unpacked} 件", f"Unpacked external files: {n_unpacked}"))
+        est = render_job.estimate_job(scene, props)
+        if est:
+            lines.append(msg(context, est["label_ja"], est["label_en"]))
+            if est["heavy"]:
+                lines.append(msg(context, "⚠ 重い設定です。画質を「標準」か「速さ優先」にすると大きく短くなります",
+                                 "⚠ Heavy settings. Choose Standard or Fast quality to cut render time"))
         for issue in issues:
             lines.append("⚠ " + issue)
         if not issues:

@@ -776,6 +776,18 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         default=False,
         description="圧縮して保存 (小さくなるが、サーバー側で展開が必要) / Save compressed (server must decompress to read the job)",
     )
+    job_quality: EnumProperty(
+        name="Server Quality",
+        items=[
+            ("STANDARD", "標準 / Standard (128 spp)",
+             "サーバーで速く仕上げる標準の画質。ノイズ除去前提でサンプル数とノイズの許容値を抑える / "
+             "Balanced for server renders: fewer samples and a looser noise threshold, relying on denoising"),
+            ("FAST", "速さ優先 / Fast (64 spp)", "確認用。いちばん速い / For checks, fastest"),
+            ("FILE", "ファイルの設定のまま / As in this file",
+             "シーンのサンプル数・ノイズの許容値をそのまま使う (重いことがある) / Use the scene's own settings (can be slow)"),
+        ],
+        default="STANDARD",
+    )
     job_require_gpu: BoolProperty(name="Require GPU", default=True)
     job_vram_gb: IntProperty(name="Min VRAM (GB)", default=0, min=0, max=96)
     job_last_report: StringProperty(name="Job Report", default="")

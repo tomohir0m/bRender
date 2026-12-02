@@ -103,7 +103,10 @@ python brender_job_reader.py job.blend --check  # 終了コード 0=有効 / 2=�
     "fps": 30.0,
     "denoise": true,                    // Cycles のみ。EEVEE は null
     "motion_blur": true,
-    "film_transparent": false
+    "film_transparent": false,
+    "quality": "STANDARD",              // サーバーでの画質 STANDARD / FAST / FILE（v0.5.3 以降。Cycles のみ）
+    "adaptive_threshold": 0.02,         // Cycles のノイズの許容値（v0.5.3 以降）
+    "caustics": false                   // Cycles のコースティクス（v0.5.3 以降）
   },
   "output": {
     "image_format": "PNG",              // 作業マシンが書き出す連番の形式

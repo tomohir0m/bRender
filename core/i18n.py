@@ -154,6 +154,7 @@ STRINGS: dict[str, tuple[str, str]] = {
     "job_compress": ("圧縮して保存", "Save Compressed"),
     "job_gpu": ("GPU 必須", "Require GPU"),
     "job_vram": ("必要 VRAM (GB)", "Min VRAM (GB)"),
+    "job_quality": ("サーバーでの画質", "Server Quality"),
     "job_check": ("ジョブ内容をチェック", "Check Job"),
     "job_save": ("サーバー用に保存", "Save for Render Server"),
     # Presets JSON

@@ -5,6 +5,7 @@ from __future__ import annotations
 import bpy
 
 from ..core import camera_rig, fantasy_fx, i18n
+from ..core import render_job
 from ..core.i18n import tr
 
 _CATEGORY = "bRender"
@@ -489,6 +490,13 @@ class BRENDER_PT_server(_BrenderSubPanel, bpy.types.Panel):
         col.prop(props, "job_source", text="")
         if props.job_source == "CURRENT":
             col.prop(props, "job_type", text="")
+        col = layout.column(align=True)
+        col.label(text=tr("job_quality", context))
+        col.prop(props, "job_quality", text="")
+        est = render_job.estimate_job(context.scene, props)
+        if est:
+            col.label(text=est["label_ja"] if i18n.is_ja(context) else est["label_en"],
+                      icon="ERROR" if est["heavy"] else "TIME")
         col = layout.column(align=True)
         col.prop(props, "job_pack", text=tr("job_pack", context))
         col.prop(props, "job_compress", text=tr("job_compress", context))
