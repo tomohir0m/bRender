@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "brender"
-version = "0.5.6"
+version = "0.5.9"
 name = "bRender — Photoreal Camera & LookDev Studio"
 tagline = "Photoreal camera, optics, lighting & motion studio"
 maintainer = "tomohir0m"

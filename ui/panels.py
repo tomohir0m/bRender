@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import bpy
 
 from ..core import camera_rig, fantasy_fx, i18n, updater
@@ -10,6 +12,92 @@ from ..core.i18n import tr
 
 _CATEGORY = "bRender"
 _PARENT = "BRENDER_PT_main"
+
+
+def _draw_settings_tab(layout, context) -> None:
+    prefs = i18n.get_prefs(context)
+    upd = updater.get_state_snapshot()
+
+    # 1. Language & general preferences
+    gen_box = layout.box()
+    gen_box.label(text=tr("settings_general", context), icon="PREFERENCES")
+    if prefs is not None:
+        row_lang = gen_box.row(align=True)
+        row_lang.label(text=tr("lang_toggle", context), icon="WORLD")
+        row_lang.prop(prefs, "language", text="")
+        gen_box.prop(prefs, "auto_gpu", text=tr("settings_auto_gpu", context))
+    else:
+        gen_box.label(text=tr("settings_prefs_unavailable", context), icon="INFO")
+
+    # 2. Updates
+    upd_box = layout.box()
+    upd_box.label(text=tr("upd_section", context), icon="FILE_REFRESH")
+
+    if upd.status == "checking":
+        upd_box.label(text=tr("upd_checking", context), icon="SORTTIME")
+    elif upd.status == "installing":
+        upd_box.label(text=tr("upd_installing", context), icon="SORTTIME")
+    elif upd.status == "update_available" and upd.latest is not None:
+        upd_box.label(text=f"{tr('upd_available', context)}: v{upd.latest.version}", icon="INFO")
+    elif upd.status == "updated" and upd.updated_version:
+        upd_box.label(text=f"v{upd.updated_version} — {tr('upd_restart', context)}", icon="CHECKMARK")
+    elif upd.status == "up_to_date":
+        upd_box.label(text=f"{tr('upd_up_to_date', context)} (v{upd.current_version})", icon="CHECKMARK")
+    elif upd.status == "offline":
+        upd_box.label(text=tr("upd_offline", context), icon="ERROR")
+        if hasattr(bpy.ops, "extensions") and hasattr(bpy.ops.extensions, "userpref_show_online"):
+            upd_box.operator("extensions.userpref_show_online", text=tr("upd_enable_online", context), icon="INTERNET")
+    elif upd.status == "error":
+        err = upd.error_ja if i18n.is_ja(context) else upd.error_en
+        if err:
+            upd_box.label(text=err[:120], icon="ERROR")
+
+    if upd.last_checked_at > 0:
+        ts_text = time.strftime("%Y-%m-%d %H:%M", time.localtime(upd.last_checked_at))
+    else:
+        ts_text = tr("settings_not_checked", context)
+    upd_box.label(text=f"{tr('settings_last_checked', context)}: {ts_text}", icon="TIME")
+
+    if upd.status == "update_available" and upd.latest is not None:
+        row_inst = upd_box.row(align=True)
+        row_inst.scale_y = 1.25
+        row_inst.operator("brender.install_update", text=tr("upd_install_now", context), icon="IMPORT")
+
+    row_chk = upd_box.row(align=True)
+    row_chk.enabled = upd.status not in ("checking", "installing")
+    row_chk.operator("brender.check_update", text=tr("upd_check_now", context), icon="FILE_REFRESH")
+
+    if prefs is not None:
+        ucol = upd_box.column(align=True)
+        ucol.prop(prefs, "auto_check_updates", text=tr("upd_auto_check", context))
+        sub = ucol.column(align=True)
+        sub.enabled = prefs.auto_check_updates
+        sub.prop(prefs, "auto_install_updates", text=tr("upd_auto_install", context))
+
+    repo_row = upd_box.row(align=True)
+    if updater.is_extension_repo_registered():
+        repo_row.label(text=tr("upd_repo_registered", context), icon="CHECKMARK")
+    else:
+        repo_row.operator("brender.register_extension_repo", text=tr("upd_repo_register", context), icon="PACKAGE")
+
+    # 3. Version information
+    ver_box = layout.box()
+    ver_box.label(text=tr("settings_version_section", context), icon="INFO")
+    vcol = ver_box.column(align=True)
+    vcol.label(text=f"{tr('settings_version_current', context)}: v{upd.current_version}")
+    if upd.latest is not None:
+        vcol.label(text=f"{tr('settings_version_latest', context)}: v{upd.latest.version}")
+    vcol.label(text=f"{tr('settings_blender_version', context)}: {bpy.app.version_string}")
+    repo_module, _ = updater.get_install_target()
+    if repo_module:
+        install_text = f"{tr('settings_install_ext', context)} ({repo_module})"
+    else:
+        install_text = tr("settings_install_legacy", context)
+    vcol.label(text=f"{tr('settings_install_mode', context)}: {install_text}")
+
+    link_row = ver_box.row(align=True)
+    link_row.operator("brender.open_releases", text=tr("upd_releases", context), icon="URL")
+    link_row.operator("brender.open_website", text=tr("settings_github", context), icon="WORLD")
 
 
 class _BrenderSubPanel:
@@ -21,6 +109,11 @@ class _BrenderSubPanel:
     bl_options = {"DEFAULT_CLOSED"}
     title_key = ""
     title_icon = "NONE"
+
+    @classmethod
+    def poll(cls, context):
+        scene = getattr(context, "scene", None)
+        return scene is not None and hasattr(scene, "brender") and scene.brender.ui_mode != "SETTINGS"
 
     def draw_header(self, context):
         self.layout.label(text=tr(self.title_key, context), icon=self.title_icon)
@@ -40,31 +133,40 @@ class BRENDER_PT_main(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         props = context.scene.brender
+        is_settings = props.ui_mode == "SETTINGS"
 
-        upd = updater.get_state_snapshot()
-        if upd.status == "update_available" and upd.latest is not None:
-            box = layout.box()
-            box.label(text=f"{tr('upd_available', context)}: v{upd.latest.version}", icon="INFO")
-            urow = box.row(align=True)
-            urow.operator("brender.install_update", text=tr("upd_install_now", context), icon="IMPORT")
-            urow.operator("brender.open_releases", text=tr("upd_releases", context), icon="URL")
-        elif upd.status == "updated" and upd.updated_version:
-            box = layout.box()
-            box.label(text=f"v{upd.updated_version} — {tr('upd_restart', context)}", icon="CHECKMARK")
+        if not is_settings:
+            upd = updater.get_state_snapshot()
+            if upd.status == "installing":
+                box = layout.box()
+                box.label(text=tr("upd_installing", context), icon="SORTTIME")
+            elif upd.status == "update_available" and upd.latest is not None:
+                box = layout.box()
+                box.label(text=f"{tr('upd_available', context)}: v{upd.latest.version}", icon="INFO")
+                urow = box.row(align=True)
+                urow.operator("brender.install_update", text=tr("upd_install_now", context), icon="IMPORT")
+                urow.operator("brender.open_releases", text=tr("upd_releases", context), icon="URL")
+            elif upd.status == "updated" and upd.updated_version:
+                box = layout.box()
+                box.label(text=f"v{upd.updated_version} — {tr('upd_restart', context)}", icon="CHECKMARK")
+
+        row_tabs = layout.row(align=True)
+        row_tabs.scale_y = 1.15
+        for mode_id, key, icon in (
+            ("SIMPLE", "mode_simple", "NONE"),
+            ("CUSTOM", "mode_custom", "NONE"),
+            ("SETTINGS", "mode_settings", "PREFERENCES"),
+        ):
+            row_tabs.prop_enum(props, "ui_mode", mode_id, text=tr(key, context), icon=icon)
+
+        if is_settings:
+            _draw_settings_tab(layout, context)
+            return
 
         row = layout.row(align=True)
         row.scale_y = 1.2
         for style_id, key in (("PHOTOREAL", "style_photoreal"), ("TOON", "style_toon"), ("FANTASY", "style_fantasy")):
             row.prop_enum(props, "render_style", style_id, text=tr(key, context))
-
-        row = layout.row(align=True)
-        row.prop(props, "ui_mode", expand=True)
-
-        prefs = i18n.get_prefs(context)
-        if prefs is not None:
-            row_lang = layout.row(align=True)
-            row_lang.label(text=tr("lang_toggle", context), icon="WORLD")
-            row_lang.prop(prefs, "language", text="")
 
 
 class BRENDER_PT_camera(_BrenderSubPanel, bpy.types.Panel):
@@ -146,7 +248,7 @@ class BRENDER_PT_toon(_BrenderSubPanel, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.brender.render_style == "TOON"
+        return _BrenderSubPanel.poll(context) and context.scene.brender.render_style == "TOON"
 
     def draw(self, context):
         layout = self.layout
@@ -195,7 +297,7 @@ class BRENDER_PT_fantasy(_BrenderSubPanel, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.brender.render_style == "FANTASY"
+        return _BrenderSubPanel.poll(context) and context.scene.brender.render_style == "FANTASY"
 
     def draw(self, context):
         layout = self.layout
@@ -227,7 +329,7 @@ class BRENDER_PT_fantasy_fx(_BrenderSubPanel, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.brender.render_style == "FANTASY"
+        return _BrenderSubPanel.poll(context) and context.scene.brender.render_style == "FANTASY"
 
     def draw(self, context):
         layout = self.layout
@@ -290,7 +392,7 @@ class BRENDER_PT_optics(_BrenderSubPanel, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.brender.render_style != "TOON"
+        return _BrenderSubPanel.poll(context) and context.scene.brender.render_style != "TOON"
 
     def draw(self, context):
         layout = self.layout
@@ -337,7 +439,7 @@ class BRENDER_PT_surface(_BrenderSubPanel, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.brender.render_style == "PHOTOREAL"
+        return _BrenderSubPanel.poll(context) and context.scene.brender.render_style == "PHOTOREAL"
 
     def draw(self, context):
         layout = self.layout

@@ -576,8 +576,8 @@ class BRENDER_OT_install_update(bpy.types.Operator):
     bl_description = "最新版の bRender をダウンロードして更新します / Download and install the latest bRender release"
 
     def execute(self, context):
-        ok, ja, en = updater.install_latest_update()
-        self.report({"INFO" if ok else "ERROR"}, msg(context, ja, en))
+        ok, ja, en = updater.start_update_install()
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
         return {"FINISHED"} if ok else {"CANCELLED"}
 
 
@@ -592,6 +592,16 @@ class BRENDER_OT_open_releases(bpy.types.Operator):
         if not url.startswith(f"https://github.com/{updater.REPO_SLUG}/"):
             url = updater.RELEASES_PAGE_URL
         bpy.ops.wm.url_open(url=url)
+        return {"FINISHED"}
+
+
+class BRENDER_OT_open_website(bpy.types.Operator):
+    bl_idname = "brender.open_website"
+    bl_label = "Open bRender GitHub"
+    bl_description = "bRender の GitHub リポジトリをブラウザで開きます / Open the bRender GitHub repository in your browser"
+
+    def execute(self, context):
+        bpy.ops.wm.url_open(url=updater.REPO_URL)
         return {"FINISHED"}
 
 
@@ -643,5 +653,6 @@ CLASSES = (
     BRENDER_OT_check_update,
     BRENDER_OT_install_update,
     BRENDER_OT_open_releases,
+    BRENDER_OT_open_website,
     BRENDER_OT_register_extension_repo,
 )

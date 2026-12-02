@@ -9,6 +9,7 @@ STRINGS: dict[str, tuple[str, str]] = {
     "panel_title": ("bRender スタジオ", "bRender Studio"),
     "mode_simple": ("シンプル", "Simple"),
     "mode_custom": ("カスタム", "Custom"),
+    "mode_settings": ("設定", "Settings"),
     "lang_toggle": ("言語", "Language"),
     "sec_camera": ("1. カメラ & レンズ", "1. Camera & Lens"),
     "sec_space": ("2. 空間 & ライティング", "2. Space & Lighting"),
@@ -176,6 +177,20 @@ STRINGS: dict[str, tuple[str, str]] = {
     "upd_auto_install": ("見つかったら自動で更新", "Install updates automatically"),
     "upd_repo_register": ("Blender 標準リポジトリを登録", "Add Blender Extension Repository"),
     "upd_repo_registered": ("Blender 標準リポジトリ登録済み", "Blender Extension Repository registered"),
+    # Settings tab
+    "settings_general": ("一般", "General"),
+    "settings_auto_gpu": ("レンダー時に GPU を自動で使う", "Use GPU Automatically on Render"),
+    "settings_version_section": ("バージョン情報", "Version Info"),
+    "settings_version_current": ("現在のバージョン", "Current Version"),
+    "settings_version_latest": ("最新バージョン", "Latest Version"),
+    "settings_blender_version": ("Blender", "Blender"),
+    "settings_install_mode": ("導入形式", "Install Type"),
+    "settings_install_ext": ("エクステンション", "Extension"),
+    "settings_install_legacy": ("アドオン", "Add-on"),
+    "settings_last_checked": ("最終確認", "Last Checked"),
+    "settings_not_checked": ("未確認", "Not checked yet"),
+    "settings_github": ("GitHub", "GitHub"),
+    "settings_prefs_unavailable": ("アドオン設定を取得できません", "Add-on preferences unavailable"),
 }
 
 
