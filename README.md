@@ -58,6 +58,14 @@ render_backend.register_backend(MyBackend())
 
 ## 更新履歴
 
+### v0.5.9
+- **Blender 5.3 正式対応（コンポジター全ノードの 5.x ソケット化対応）**：
+  - `Glare`・`Blur`・`Filter`・`ColorBalance`・`Lensdist`・`Kuwahara`・`DilateErode` の `MENU` / `BOOLEAN` / `RGBA` ソケット（`Type`・`Quality`・`Color Lift/Gamma/Gain`・`Fit`・`Jitter` 等）へ正式対応し、Blender 5.3 でハレーション・ブラックミスト・コントラスト・LoFi シャープ・トゥーン輪郭線が正しく効くように修正。
+  - `Glare` の出力ソケットを Blender 5.x の `Glare`（グレア単体）へ切り替え、二重加算による白飛びを防止。
+  - `CompositorNodeFilter` の入力ソケット順（5.x では `Image` が先頭）に対応。
+  - 既存の `.blend` に残っている旧ノード構成も自動で再構築して修復。
+- **UI 改善**：各セクションのサブパネル（タブ）をデフォルトですべて閉じた状態にしました。
+
 ### v0.5.8
 - **修正（セルフアップデート時のクラッシュ解消）**：「今すぐ更新」実行時にオペレータ内部から直接拡張機能を上書きしていたため、Blender 5.3 などでクラッシュしていた問題を修正しました。ダウンロード・検証をバックグラウンドで行い、オペレータ終了後にメインスレッドのタイマーから安全にインストールするよう変更しました。
 

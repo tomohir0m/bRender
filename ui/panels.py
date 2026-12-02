@@ -106,6 +106,7 @@ class _BrenderSubPanel:
     bl_category = _CATEGORY
     bl_parent_id = _PARENT
     bl_label = ""
+    bl_options = {"DEFAULT_CLOSED"}
     title_key = ""
     title_icon = "NONE"
 

@@ -63,18 +63,17 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     lens = n.new("CompositorNodeLensdist")
     lens.name = "BR_LensDist"
     lens.location = (-950, 0)
-    if hasattr(lens, "use_fit"):
-        lens.use_fit = True
+    compat.safe_set_param(lens, "use_fit", ["Fit"], True)
+    compat.safe_set_param(lens, "use_jitter", ["Jitter"], False)
     if hasattr(lens, "use_projector"):
         lens.use_projector = False
-    compat.safe_set_param(lens, None, ["Fit"], True)
     l.new(g_in.outputs[0], lens.inputs[0])
 
     # 2. Radial Optical Lens MTF Falloff (100% tack-sharp center, subtle optical corner falloff)
     soft_blur = n.new("CompositorNodeBlur")
     soft_blur.name = "BR_SoftBlur"
     soft_blur.location = (-720, -180)
-    compat.safe_set_enum(soft_blur, "filter_type", ["GAUSS", "FAST_GAUSS"])
+    compat.safe_set_node_enum(soft_blur, "filter_type", "Type", ["Gaussian", "GAUSS", "Fast Gaussian", "FAST_GAUSS"])
     compat.safe_set_param(soft_blur, "size_x", None, 2)
     compat.safe_set_param(soft_blur, "size_y", None, 2)
     compat.safe_set_param(soft_blur, None, ["Size"], (2.0, 2.0))
@@ -89,7 +88,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     edge_blur = n.new("CompositorNodeBlur")
     edge_blur.name = "BR_EdgeBlur"
     edge_blur.location = (-760, -400)
-    compat.safe_set_enum(edge_blur, "filter_type", ["GAUSS", "FAST_GAUSS"])
+    compat.safe_set_node_enum(edge_blur, "filter_type", "Type", ["Gaussian", "GAUSS", "Fast Gaussian", "FAST_GAUSS"])
     if hasattr(edge_blur, "use_relative"):
         edge_blur.use_relative = True
     if hasattr(edge_blur, "factor_x"):
@@ -124,12 +123,13 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     star_glare = n.new("CompositorNodeGlare")
     star_glare.name = "BR_StarGlare"
     star_glare.location = (-280, 220)
-    compat.safe_set_enum(star_glare, "glare_type", ["STREAKS"])
-    compat.safe_set_enum(star_glare, "quality", ["MEDIUM", "HIGH"])
+    compat.safe_set_node_enum(star_glare, "glare_type", "Type", ["Streaks", "STREAKS"])
+    compat.safe_set_node_enum(star_glare, "quality", "Quality", ["Medium", "MEDIUM", "High", "HIGH"])
     compat.safe_set_param(star_glare, "streaks", ["Streaks"], 6)
     compat.safe_set_param(star_glare, "threshold", ["Threshold"], 8.0)
     compat.safe_set_param(star_glare, "fade", ["Fade"], 0.82)
     compat.safe_set_param(star_glare, "mix", ["Mix"], 1.0)
+    compat.safe_set_param(star_glare, None, ["Strength"], 1.0)
     l.new(soft_out, star_glare.inputs[0])
 
     star_add, star_fac, star_a, star_b, star_out = compat.create_color_mix_node(ng, "ADD", clamp=False)
@@ -137,17 +137,18 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     star_add.location = (-80, 120)
     star_fac.default_value = 0.08
     l.new(soft_out, star_a)
-    l.new(star_glare.outputs[0], star_b)
+    l.new(compat.glare_output_socket(star_glare), star_b)
 
     # 3. Physical Red-Orange Halation (only true over-bright highlights > 1.85, never midtone signs!)
     hal_glare = n.new("CompositorNodeGlare")
     hal_glare.name = "BR_HalationGlare"
     hal_glare.location = (-280, -260)
-    compat.safe_set_enum(hal_glare, "glare_type", ["FOG_GLOW", "BLOOM"])
-    compat.safe_set_enum(hal_glare, "quality", ["MEDIUM", "HIGH"])
+    compat.safe_set_node_enum(hal_glare, "glare_type", "Type", ["Fog Glow", "FOG_GLOW", "Bloom", "BLOOM"])
+    compat.safe_set_node_enum(hal_glare, "quality", "Quality", ["Medium", "MEDIUM", "High", "HIGH"])
     compat.safe_set_param(hal_glare, "threshold", ["Threshold"], 1.85)
-    compat.safe_set_param(hal_glare, "size", ["Size"], 7)
-    compat.safe_set_param(hal_glare, "mix", ["Mix"], 1.0)  # Glare-only output
+    compat.set_glare_size(hal_glare, 7)
+    compat.safe_set_param(hal_glare, "mix", ["Mix"], 1.0)  # Glare-only output (4.x)
+    compat.safe_set_param(hal_glare, None, ["Strength"], 1.0)
     l.new(star_out, hal_glare.inputs[0])
 
     hal_tint, hal_tfac, hal_ta, hal_tb, hal_tint_out = compat.create_color_mix_node(ng, "MULTIPLY", clamp=False)
@@ -155,7 +156,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     hal_tint.location = (-60, -260)
     hal_tfac.default_value = 1.0
     hal_tb.default_value = (1.0, 0.24, 0.08, 1.0)
-    l.new(hal_glare.outputs[0], hal_ta)
+    l.new(compat.glare_output_socket(hal_glare), hal_ta)
 
     hal_add, hal_fac, hal_a, hal_b, hal_out = compat.create_color_mix_node(ng, "ADD", clamp=False)
     hal_add.name = "BR_HalationAdd"
@@ -168,11 +169,12 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     mist_glare = n.new("CompositorNodeGlare")
     mist_glare.name = "BR_MistGlare"
     mist_glare.location = (140, -260)
-    compat.safe_set_enum(mist_glare, "glare_type", ["BLOOM", "FOG_GLOW"])
-    compat.safe_set_enum(mist_glare, "quality", ["MEDIUM", "HIGH"])
+    compat.safe_set_node_enum(mist_glare, "glare_type", "Type", ["Bloom", "BLOOM", "Fog Glow", "FOG_GLOW"])
+    compat.safe_set_node_enum(mist_glare, "quality", "Quality", ["Medium", "MEDIUM", "High", "HIGH"])
     compat.safe_set_param(mist_glare, "threshold", ["Threshold"], 1.40)
-    compat.safe_set_param(mist_glare, "size", ["Size"], 8)
+    compat.set_glare_size(mist_glare, 8)
     compat.safe_set_param(mist_glare, "mix", ["Mix"], 1.0)
+    compat.safe_set_param(mist_glare, None, ["Strength"], 1.0)
     l.new(hal_out, mist_glare.inputs[0])
 
     mist_add, mist_fac, mist_a, mist_b, mist_out = compat.create_color_mix_node(ng, "ADD", clamp=False)
@@ -180,13 +182,13 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     mist_add.location = (360, 0)
     mist_fac.default_value = 0.14
     l.new(hal_out, mist_a)
-    l.new(mist_glare.outputs[0], mist_b)
+    l.new(compat.glare_output_socket(mist_glare), mist_b)
 
     # 5. Camera Sensor Tone Grade (Lift / Gamma / Gain micro-contrast)
     grade = n.new("CompositorNodeColorBalance")
     grade.name = "BR_ColorGrade"
     grade.location = (560, 0)
-    compat.safe_set_enum(grade, "correction_method", ["LIFT_GAMMA_GAIN"])
+    compat.safe_set_node_enum(grade, "correction_method", "Type", ["Lift/Gamma/Gain", "LIFT_GAMMA_GAIN"])
     l.new(mist_out, grade.inputs["Image"] if "Image" in grade.inputs else grade.inputs[1])
 
     # 6. Physical Lens Vignette (Ellipse Mask -> Gaussian Blur -> Multiply)
@@ -198,7 +200,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     vig_blur = n.new("CompositorNodeBlur")
     vig_blur.name = "BR_VigBlur"
     vig_blur.location = (540, -490)
-    compat.safe_set_enum(vig_blur, "filter_type", ["GAUSS", "FAST_GAUSS"])
+    compat.safe_set_node_enum(vig_blur, "filter_type", "Type", ["Gaussian", "GAUSS", "Fast Gaussian", "FAST_GAUSS"])
     if hasattr(vig_blur, "use_relative"):
         vig_blur.use_relative = True
     if hasattr(vig_blur, "factor_x"):
@@ -222,7 +224,7 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     lofi_soft = n.new("CompositorNodeBlur")
     lofi_soft.name = "BR_LoFiSoft"
     lofi_soft.location = (640, 260)
-    compat.safe_set_enum(lofi_soft, "filter_type", ["GAUSS", "FAST_GAUSS"])
+    compat.safe_set_node_enum(lofi_soft, "filter_type", "Type", ["Gaussian", "GAUSS", "Fast Gaussian", "FAST_GAUSS"])
     compat.safe_set_param(lofi_soft, "size_x", None, 2)
     compat.safe_set_param(lofi_soft, "size_y", None, 2)
     compat.safe_set_param(lofi_soft, None, ["Size"], (2.0, 2.0))
@@ -231,9 +233,11 @@ def _rebuild_optics_nodegroup(ng: bpy.types.NodeTree) -> None:
     lofi_sharp = n.new("CompositorNodeFilter")
     lofi_sharp.name = "BR_LoFiSharp"
     lofi_sharp.location = (820, 260)
-    compat.safe_set_enum(lofi_sharp, "filter_type", ["SHARPEN", "SHARPEN_DIAMOND"])
-    compat.safe_set_param(lofi_sharp, None, ["Fac"], 0.55)
-    l.new(lofi_soft.outputs[0], lofi_sharp.inputs[1] if len(lofi_sharp.inputs) > 1 else lofi_sharp.inputs[0])
+    compat.safe_set_node_enum(
+        lofi_sharp, "filter_type", "Type", ["Box Sharpen", "Diamond Sharpen", "SHARPEN", "SHARPEN_DIAMOND"]
+    )
+    compat.safe_set_param(lofi_sharp, None, ["Factor", "Fac"], 0.55)
+    l.new(lofi_soft.outputs[0], compat.filter_image_socket(lofi_sharp))
 
     lofi_mix, lofi_fac, lofi_a, lofi_b, lofi_out = compat.create_color_mix_node(ng, "MIX", clamp=False)
     lofi_mix.name = "BR_LoFiMix"
@@ -399,6 +403,18 @@ def _set_compare_split(mask_node, split: float) -> None:
     compat.set_mask_shape(mask_node, center=(cx, 0.5), size=(width, 2.0))
 
 
+def _needs_rebuild(ng: bpy.types.NodeTree) -> bool:
+    if any(name not in ng.nodes for name in ("BR_MasterMix", "BR_LoFiMix", "BR_CompareMix", "BR_IRMix", "BR_CompBandMix")):
+        return True
+    hal = ng.nodes.get("BR_HalationGlare")
+    if hal is not None and "Glare" in hal.outputs and not hal.outputs["Glare"].is_linked:
+        return True
+    lofi = ng.nodes.get("BR_LoFiSharp")
+    if lofi is not None and not compat.filter_image_socket(lofi).is_linked:
+        return True
+    return False
+
+
 def ensure_optics_chain(scene: bpy.types.Scene, context=None, viewport_mode: str | None = "CAMERA") -> bpy.types.Node:
     """Attach the non-destructive `Brender_Optics` nodegroup into the scene compositor."""
     tree, is_v5 = compat.get_or_create_compositor_tree(scene)
@@ -408,7 +424,7 @@ def ensure_optics_chain(scene: bpy.types.Scene, context=None, viewport_mode: str
     if ng is None or ng.bl_idname != "CompositorNodeTree":
         ng = bpy.data.node_groups.new(OPTICS_GROUP_NAME, "CompositorNodeTree")
         _rebuild_optics_nodegroup(ng)
-    elif any(name not in ng.nodes for name in ("BR_MasterMix", "BR_LoFiMix", "BR_CompareMix", "BR_IRMix", "BR_CompBandMix")):
+    elif _needs_rebuild(ng):
         _rebuild_optics_nodegroup(ng)
 
     stage = tree.nodes.get(OPTICS_NODE_NAME)
@@ -466,7 +482,7 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
         return
     nodes = ng.nodes
     tier = getattr(props, "quality_tier", "PRODUCTION")
-    glare_q = ["HIGH", "MEDIUM"] if tier == "CINEMA_ULTRA" else ["MEDIUM", "HIGH"]
+    glare_q = ["High", "HIGH", "Medium", "MEDIUM"] if tier == "CINEMA_ULTRA" else ["Medium", "MEDIUM", "High", "HIGH"]
 
     # 1. Lens distortion & chromatic aberration (subtle at low values, authentic wide-angle dashcam at 0.5-0.8!)
     dist_val = float(getattr(props, "opt_distortion", 0.08)) * 0.11
@@ -494,7 +510,7 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
         star_add.inputs[0].default_value = star_val
     star_glare = nodes.get("BR_StarGlare")
     if star_glare is not None:
-        compat.safe_set_enum(star_glare, "quality", glare_q)
+        compat.safe_set_node_enum(star_glare, "quality", "Quality", glare_q)
         star_glare.mute = star_val < 1e-4 or tier == "LIGHTWEIGHT"
 
     # 3. Physical red-orange halation (restrained so whites stay crystal clean)
@@ -503,7 +519,7 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
         hal_add.inputs[0].default_value = hal_in * 0.30
     hal_glare = nodes.get("BR_HalationGlare")
     if hal_glare is not None:
-        compat.safe_set_enum(hal_glare, "quality", glare_q)
+        compat.safe_set_node_enum(hal_glare, "quality", "Quality", glare_q)
         hal_glare.mute = hal_in < 1e-4
 
     # 4. Black Pro-Mist bloom (subtle highlight sheen, never muddy haze)
@@ -512,7 +528,7 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
         mist_add.inputs[0].default_value = mist_in * 0.24
     mist_glare = nodes.get("BR_MistGlare")
     if mist_glare is not None:
-        compat.safe_set_enum(mist_glare, "quality", glare_q)
+        compat.safe_set_node_enum(mist_glare, "quality", "Quality", glare_q)
         mist_glare.mute = mist_in < 1e-4
 
     # 5. Neutral Color-Accurate Sensor Tone Curve (micro-contrast with ZERO artificial sepia/orange cast!)
@@ -522,9 +538,9 @@ def sync_optics_from_props(scene: bpy.types.Scene, props, context=None) -> None:
         lift = 1.0 - c * 0.045
         gamma = 1.0 + c * 0.012
         gain = 1.0 + c * 0.038
-        compat.safe_set_param(grade, "lift", ["Lift"], (lift, lift, lift))
-        compat.safe_set_param(grade, "gamma", ["Gamma"], (gamma, gamma, gamma))
-        compat.safe_set_param(grade, "gain", ["Gain"], (gain, gain, gain))
+        compat.safe_set_param(grade, "lift", ["Color Lift", "Lift"], (lift, lift, lift))
+        compat.safe_set_param(grade, "gamma", ["Color Gamma", "Gamma"], (gamma, gamma, gamma))
+        compat.safe_set_param(grade, "gain", ["Color Gain", "Gain"], (gain, gain, gain))
 
     # 6. Vignette (subtle optical natural falloff, never heavy dark borders)
     vig_val = float(getattr(props, "opt_vignette", 0.12))
