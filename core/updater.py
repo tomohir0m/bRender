@@ -39,7 +39,6 @@ _ALLOWED_DOWNLOAD_PREFIXES = (
     "https://tomohir0m.github.io/bRender/",
 )
 _MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
-_DEFAULT_CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 _HTTP_TIMEOUT_SECONDS = 15
 _DOWNLOAD_TIMEOUT_SECONDS = 60
 _USER_AGENT = "bRender-Updater/1"
@@ -377,11 +376,6 @@ def start_update_check(*, force: bool = False, auto_install: bool = False) -> tu
             "Blender のオンラインアクセスが無効です（プリファレンス → システム → オンラインアクセスを許可）",
             "Blender Online Access is disabled (Preferences > System > Allow Online Access)",
         )
-
-    if not force:
-        last_ts = _read_last_checked()
-        if last_ts and (time.time() - last_ts) < _DEFAULT_CHECK_INTERVAL_SECONDS:
-            return False, "前回の確認から時間が経っていません", "Checked recently"
 
     with _LOCK:
         if _STATE.status in ("checking", "installing"):
