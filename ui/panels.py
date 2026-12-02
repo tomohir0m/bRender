@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from ..core import camera_rig, fantasy_fx, i18n, updater
+from ..core import camera_rig, fantasy_fx, i18n, render_client, updater
 from ..core import render_job
 from ..core.i18n import tr
 
@@ -28,6 +28,30 @@ def _draw_settings_tab(layout, context) -> None:
         gen_box.prop(prefs, "auto_gpu", text=tr("settings_auto_gpu", context))
     else:
         gen_box.label(text=tr("settings_prefs_unavailable", context), icon="INFO")
+
+    # 1b. Direct render server connection
+    srv_box = layout.box()
+    srv_box.label(text=tr("srv_section", context), icon="NETWORK_DRIVE")
+    if prefs is not None:
+        srv_state = render_client.get_state_snapshot()
+        scol = srv_box.column(align=True)
+        scol.prop(prefs, "server_url", text=tr("srv_url", context))
+        scol.prop(prefs, "server_api_token", text=tr("srv_token", context))
+        scol.prop(prefs, "server_auto_download", text=tr("srv_auto_download", context))
+        if srv_state.busy == "testing":
+            srv_box.label(text=tr("srv_testing", context), icon="SORTTIME")
+        elif srv_state.last_error_ja or srv_state.last_error_en:
+            err = srv_state.last_error_ja if i18n.is_ja(context) else srv_state.last_error_en
+            srv_box.label(text=err[:100], icon="ERROR")
+        elif srv_state.connected and (srv_state.last_message_ja or srv_state.last_message_en):
+            info = srv_state.last_message_ja if i18n.is_ja(context) else srv_state.last_message_en
+            srv_box.label(text=info[:100], icon="CHECKMARK")
+        srow = srv_box.row(align=True)
+        srow.enabled = srv_state.busy == "idle"
+        srow.operator("brender.server_test", text=tr("srv_test", context), icon="CHECKMARK")
+        srow.operator("brender.server_open_api_keys", text=tr("srv_get_key", context), icon="URL")
+    else:
+        srv_box.label(text=tr("settings_prefs_unavailable", context), icon="INFO")
 
     # 2. Updates
     upd_box = layout.box()
@@ -106,6 +130,7 @@ class _BrenderSubPanel:
     bl_category = _CATEGORY
     bl_parent_id = _PARENT
     bl_label = ""
+    bl_options = {"DEFAULT_CLOSED"}
     title_key = ""
     title_icon = "NONE"
 
@@ -589,6 +614,15 @@ class BRENDER_PT_queue(_BrenderSubPanel, bpy.types.Panel):
         layout.label(text=tr("queue_note", context), icon="INFO")
 
 
+def _format_eta(seconds) -> str:
+    if not seconds or seconds <= 0:
+        return ""
+    sec = int(seconds)
+    if sec < 60:
+        return f"{sec}s"
+    return f"{(sec + 59) // 60}m"
+
+
 class BRENDER_PT_server(_BrenderSubPanel, bpy.types.Panel):
     bl_idname = "BRENDER_PT_server"
     title_key = "sec_server"
@@ -598,6 +632,10 @@ class BRENDER_PT_server(_BrenderSubPanel, bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         props = context.scene.brender
+        ja = i18n.is_ja(context)
+        srv = render_client.get_state_snapshot()
+        configured = render_client.is_configured(context)
+
         col = layout.column(align=True)
         col.prop(props, "job_name", text=tr("job_name", context))
         col.prop(props, "job_source", text="")
@@ -606,9 +644,10 @@ class BRENDER_PT_server(_BrenderSubPanel, bpy.types.Panel):
         col = layout.column(align=True)
         col.label(text=tr("job_quality", context))
         col.prop(props, "job_quality", text="")
+        col.prop(props, "job_speed", text=tr("srv_speed", context))
         est = render_job.estimate_job(context.scene, props)
         if est:
-            col.label(text=est["label_ja"] if i18n.is_ja(context) else est["label_en"],
+            col.label(text=est["label_ja"] if ja else est["label_en"],
                       icon="ERROR" if est["heavy"] else "TIME")
         col = layout.column(align=True)
         col.prop(props, "job_pack", text=tr("job_pack", context))
@@ -616,11 +655,103 @@ class BRENDER_PT_server(_BrenderSubPanel, bpy.types.Panel):
         row = col.row(align=True)
         row.prop(props, "job_require_gpu", text=tr("job_gpu", context), toggle=True)
         row.prop(props, "job_vram_gb", text=tr("job_vram", context))
-        row = layout.row(align=True)
-        row.operator("brender.job_check", text=tr("job_check", context), icon="VIEWZOOM")
-        row = layout.row()
-        row.scale_y = 1.3
-        row.operator("brender.job_save", text=tr("job_save", context), icon="EXPORT")
+
+        # Primary direct submission or settings shortcut
+        if configured:
+            row_sub = layout.row()
+            row_sub.scale_y = 1.35
+            row_sub.enabled = srv.busy == "idle"
+            row_sub.operator("brender.server_submit", text=tr("srv_submit", context), icon="EXPORT")
+        else:
+            tip = layout.box()
+            tip.label(text=tr("srv_need_key", context), icon="INFO")
+            tip.operator("brender.open_settings_tab", text=tr("srv_open_settings", context), icon="PREFERENCES")
+
+        row_tools = layout.row(align=True)
+        row_tools.operator("brender.job_check", text=tr("job_check", context), icon="VIEWZOOM")
+        row_tools.operator("brender.job_save", text=tr("job_save", context), icon="FILE_TICK")
+
+        # Live transfer / status feedback
+        if srv.busy == "uploading" and srv.upload_total > 0:
+            pct = min(100.0, srv.upload_sent * 100.0 / srv.upload_total)
+            mb_sent = srv.upload_sent / (1024 * 1024)
+            mb_tot = srv.upload_total / (1024 * 1024)
+            pbox = layout.box()
+            pbox.label(
+                text=f"{tr('srv_uploading', context)}: {pct:.0f}% ({mb_sent:.1f}/{mb_tot:.1f} MB)",
+                icon="SORTTIME",
+            )
+        elif srv.busy == "downloading":
+            pbox = layout.box()
+            if srv.download_total > 0:
+                pct = min(100.0, srv.download_received * 100.0 / srv.download_total)
+                pbox.label(text=f"{tr('srv_downloading', context)}: {pct:.0f}% {srv.download_label[:30]}", icon="IMPORT")
+            else:
+                pbox.label(text=f"{tr('srv_downloading', context)}… {srv.download_label[:30]}", icon="IMPORT")
+
+        if srv.last_error_ja or srv.last_error_en:
+            ebox = layout.box()
+            ebox.label(text=(srv.last_error_ja if ja else srv.last_error_en)[:100], icon="ERROR")
+        elif srv.last_message_ja or srv.last_message_en:
+            mbox = layout.box()
+            mbox.label(text=(srv.last_message_ja if ja else srv.last_message_en)[:100], icon="CHECKMARK")
+            if srv.last_saved_dir:
+                mbox.operator("brender.server_open_saved_dir", text=tr("srv_open_dir", context), icon="FILE_FOLDER")
+
+        # Recent server jobs & controls
+        if configured:
+            jbox = layout.box()
+            hdr = jbox.row(align=True)
+            hdr.label(text=tr("srv_recent_jobs", context), icon="TIME")
+            rbtn = hdr.row(align=True)
+            rbtn.enabled = srv.busy == "idle"
+            rbtn.operator("brender.server_refresh", text="", icon="FILE_REFRESH")
+            hdr.operator("brender.server_open_web", text="", icon="URL")
+            if not srv.jobs:
+                jbox.label(text=tr("srv_no_jobs", context))
+            else:
+                for job in srv.jobs[:5]:
+                    jid = str(job.get("job_id") or "")
+                    title = str(job.get("label") or job.get("filename") or jid)[:26]
+                    status = str(job.get("status") or "")
+                    status_label = str(job.get("status_label") or status) if ja else status
+                    prog = job.get("progress") if isinstance(job.get("progress"), dict) else {}
+                    done = int(prog.get("frames_done") or 0)
+                    total = int(prog.get("frames_total") or 0)
+                    pct = float(prog.get("percent") or 0.0)
+                    eta = _format_eta(prog.get("eta_seconds"))
+
+                    item_col = jbox.column(align=True)
+                    top = item_col.row(align=True)
+                    icon = "CHECKMARK" if status == "completed" else ("ERROR" if status in ("failed", "rejected") else "TIME")
+                    top.label(text=title, icon=icon)
+                    if status == "rendering" and total > 0:
+                        detail = f"{status_label} {pct:.0f}% ({done}/{total})" + (f" ~{eta}" if eta else "")
+                    elif status in ("queued", "starting", "validating", "encoding") and job.get("status_message") and ja:
+                        detail = str(job["status_message"])[:42]
+                    else:
+                        detail = status_label
+                    item_col.label(text=detail)
+
+                    if status in ("failed", "rejected") and isinstance(job.get("error"), dict):
+                        err_msg = str(job["error"].get("message") or job["error"].get("code") or "")[:48]
+                        if err_msg:
+                            item_col.label(text=err_msg, icon="ERROR")
+
+                    arow = item_col.row(align=True)
+                    if job.get("can_cancel"):
+                        op = arow.operator("brender.server_cancel", text=tr("srv_cancel", context), icon="CANCEL")
+                        op.job_id = jid
+                    if job.get("can_retry"):
+                        op = arow.operator("brender.server_retry", text=tr("srv_retry", context), icon="FILE_REFRESH")
+                        op.job_id = jid
+                    if status == "completed" and job.get("outputs"):
+                        dl_label = tr("srv_saved", context) if jid in srv.downloaded_files else tr("srv_download", context)
+                        dl_row = arow.row(align=True)
+                        dl_row.enabled = srv.busy == "idle"
+                        op = dl_row.operator("brender.server_download", text=dl_label, icon="IMPORT")
+                        op.job_id = jid
+
         if props.job_last_report:
             box = layout.box()
             for part in props.job_last_report.split(" | ")[:6]:

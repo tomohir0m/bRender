@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import uuid
+from pathlib import Path
 
 import bpy
 from bpy.props import StringProperty
@@ -10,6 +13,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from ..core import (
     camera_rig,
+    render_client,
     render_job,
     cctv,
     fantasy_fx,
@@ -619,6 +623,200 @@ class BRENDER_OT_register_extension_repo(bpy.types.Operator):
         return {"FINISHED"} if ok else {"CANCELLED"}
 
 
+# ---------------------------------------------------------------------------
+# Direct Render Server API
+# ---------------------------------------------------------------------------
+class BRENDER_OT_open_settings_tab(bpy.types.Operator):
+    bl_idname = "brender.open_settings_tab"
+    bl_label = "Open bRender Settings"
+    bl_description = "bRender の設定タブを開きます / Switch to the bRender Settings tab"
+
+    def execute(self, context):
+        context.scene.brender.ui_mode = "SETTINGS"
+        return {"FINISHED"}
+
+
+class BRENDER_OT_server_test(bpy.types.Operator):
+    bl_idname = "brender.server_test"
+    bl_label = "Test Render Server Connection"
+    bl_description = "設定した URL と API キーでレンダーサーバーへ接続できるか確認します / Test render server connectivity and API key"
+
+    def execute(self, context):
+        ok, ja, en = render_client.start_test_connection(context)
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_server_refresh(bpy.types.Operator):
+    bl_idname = "brender.server_refresh"
+    bl_label = "Refresh Server Jobs"
+    bl_description = "レンダーサーバー上のジョブ進捗と一覧を更新します / Refresh job progress and list from the render server"
+
+    def execute(self, context):
+        ok, ja, en = render_client.start_refresh_jobs(context, silent=False)
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_server_submit(bpy.types.Operator):
+    bl_idname = "brender.server_submit"
+    bl_label = "Submit to Render Server"
+    bl_description = (
+        "現在のシーンを直接レンダーサーバーへ送信して描画を開始します (開いているファイルは変更しません) / "
+        "Package and upload the current scene directly to the render server (the open file is unchanged)"
+    )
+
+    def execute(self, context):
+        scene = context.scene
+        props = scene.brender
+        if not updater.is_online_access_allowed():
+            self.report(
+                {"WARNING"},
+                msg(
+                    context,
+                    "Blender のオンラインアクセスが無効です（プリファレンス → システム → オンラインアクセスを許可）",
+                    "Blender Online Access is disabled (Preferences > System > Allow Online Access)",
+                ),
+            )
+            return {"CANCELLED"}
+        if not render_client.is_configured(context):
+            self.report(
+                {"WARNING"},
+                msg(
+                    context,
+                    "API キーが未設定です。設定タブで Engawa の個人 API キーを入力してください",
+                    "API key is not set. Enter your personal API key in the Settings tab",
+                ),
+            )
+            return {"CANCELLED"}
+        tasks = render_job.collect_tasks(scene, props)
+        if not tasks:
+            self.report({"ERROR"}, msg(context, "レンダーするカメラがありません", "No camera to render"))
+            return {"CANCELLED"}
+
+        snap = render_client.get_state_snapshot()
+        if snap.busy != "idle":
+            self.report({"WARNING"}, msg(context, "別のサーバー処理を実行中です", "Another server operation is in progress"))
+            return {"CANCELLED"}
+
+        stem = props.job_name.strip() or bpy.path.display_name_from_filepath(bpy.data.filepath) or scene.name
+        filename = render_client.sanitize_filename(f"{stem}_job.blend", fallback="render_job.blend")
+        if not filename.lower().endswith(".blend"):
+            filename += ".blend"
+        tmp_path = Path(tempfile.gettempdir()) / f"brender_upload_{uuid.uuid4().hex[:12]}.blend"
+
+        # If server capabilities report no zstd support, save uncompressed for this upload
+        prev_compress = bool(props.job_compress)
+        force_uncompressed = (
+            prev_compress
+            and isinstance(snap.capabilities.get("limits"), dict)
+            and snap.capabilities["limits"].get("compressed_blend") is False
+        )
+        try:
+            if force_uncompressed:
+                props.job_compress = False
+            manifest = render_job.save_job_copy(context, str(tmp_path))
+        except Exception as exc:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.report({"ERROR"}, msg(context, f"ジョブの作成に失敗しました: {exc}", f"Failed to prepare job: {exc}"))
+            return {"CANCELLED"}
+        finally:
+            if force_uncompressed:
+                props.job_compress = prev_compress
+
+        label = str((manifest.get("job") or {}).get("name") or stem)
+        speed = str(getattr(props, "job_speed", "normal") or "normal")
+        encode_video = str(getattr(props, "video_format", "MP4_HIGH")) != "PNG_SEQ"
+        ok, ja, en = render_client.start_submit_job(
+            tmp_path,
+            filename=filename,
+            label=label,
+            speed=speed,
+            encode_video=encode_video,
+            context=context,
+        )
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_server_cancel(bpy.types.Operator):
+    bl_idname = "brender.server_cancel"
+    bl_label = "Cancel Server Job"
+    bl_description = "実行中・待機中のサーバージョブを停止します / Cancel a running or queued server job"
+    job_id: StringProperty(name="Job ID", default="")
+
+    def execute(self, context):
+        if not self.job_id:
+            return {"CANCELLED"}
+        ok, ja, en = render_client.start_job_action(self.job_id, "cancel", context=context)
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_server_retry(bpy.types.Operator):
+    bl_idname = "brender.server_retry"
+    bl_label = "Retry Server Job"
+    bl_description = "失敗したサーバージョブを再実行します / Retry a failed server job"
+    job_id: StringProperty(name="Job ID", default="")
+
+    def execute(self, context):
+        if not self.job_id:
+            return {"CANCELLED"}
+        ok, ja, en = render_client.start_job_action(self.job_id, "retry", context=context)
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_server_download(bpy.types.Operator):
+    bl_idname = "brender.server_download"
+    bl_label = "Download Server Output"
+    bl_description = "完了したサーバージョブの出力ファイルを出力フォルダへ保存します / Download finished outputs to the output folder"
+    job_id: StringProperty(name="Job ID", default="")
+
+    def execute(self, context):
+        if not self.job_id:
+            return {"CANCELLED"}
+        ok, ja, en = render_client.start_download_job(self.job_id, context=context)
+        self.report({"INFO" if ok else "WARNING"}, msg(context, ja, en))
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class BRENDER_OT_server_open_web(bpy.types.Operator):
+    bl_idname = "brender.server_open_web"
+    bl_label = "Open Render Server Web Page"
+    bl_description = "ブラウザでレンダーサーバー画面を開きます / Open the render server web page in your browser"
+
+    def execute(self, context):
+        bpy.ops.wm.url_open(url=render_client.get_render_page_url(context))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_server_open_api_keys(bpy.types.Operator):
+    bl_idname = "brender.server_open_api_keys"
+    bl_label = "Open API Key Settings Page"
+    bl_description = "ブラウザで個人 API キーの発行画面を開きます / Open the personal API key settings page in your browser"
+
+    def execute(self, context):
+        bpy.ops.wm.url_open(url=render_client.get_api_key_page_url(context))
+        return {"FINISHED"}
+
+
+class BRENDER_OT_server_open_saved_dir(bpy.types.Operator):
+    bl_idname = "brender.server_open_saved_dir"
+    bl_label = "Open Downloaded Folder"
+    bl_description = "サーバーから保存した出力フォルダを開きます / Open the folder containing downloaded server outputs"
+
+    def execute(self, context):
+        snap = render_client.get_state_snapshot()
+        target = snap.last_saved_dir or str(render_client.resolve_output_dir(context.scene.brender.output_dir))
+        os.makedirs(target, exist_ok=True)
+        bpy.ops.wm.path_open(filepath=target)
+        return {"FINISHED"}
+
+
 CLASSES = (
     BRENDER_OT_apply_camera_profile,
     BRENDER_OT_focus_active,
@@ -655,4 +853,14 @@ CLASSES = (
     BRENDER_OT_open_releases,
     BRENDER_OT_open_website,
     BRENDER_OT_register_extension_repo,
+    BRENDER_OT_open_settings_tab,
+    BRENDER_OT_server_test,
+    BRENDER_OT_server_refresh,
+    BRENDER_OT_server_submit,
+    BRENDER_OT_server_cancel,
+    BRENDER_OT_server_retry,
+    BRENDER_OT_server_download,
+    BRENDER_OT_server_open_web,
+    BRENDER_OT_server_open_api_keys,
+    BRENDER_OT_server_open_saved_dir,
 )

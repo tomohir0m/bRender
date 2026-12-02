@@ -790,6 +790,15 @@ class BrenderSceneProperties(bpy.types.PropertyGroup):
         ],
         default="STANDARD",
     )
+    job_speed: EnumProperty(
+        name="Speed",
+        items=[
+            ("normal", "通常 (低速・無料) / Normal", "通常サーバーで順番に描画 / Standard queue"),
+            ("fast", "高速 (クレジット) / Fast", "専用 GPU 1 台で高速描画 / Dedicated single GPU"),
+            ("turbo", "爆速 (複数 GPU・クレジット) / Turbo", "複数 GPU で並列描画 / Multi-GPU parallel render"),
+        ],
+        default="normal",
+    )
     job_require_gpu: BoolProperty(name="Require GPU", default=True)
     job_vram_gb: IntProperty(name="Min VRAM (GB)", default=0, min=0, max=96)
     job_last_report: StringProperty(name="Job Report", default="")
@@ -831,12 +840,38 @@ class BrenderAddonPreferences(bpy.types.AddonPreferences):
         description="新しいバージョンが見つかったら自動でダウンロード・インストールします (次回起動時に反映) / Automatically download and install new releases when found (applied after restart)",
         default=False,
     )
+    server_url: StringProperty(
+        name="Render Server URL",
+        description="Engawa レンダーサーバーの URL (既定: https://engawa.site) / Render server base URL",
+        default="https://engawa.site",
+    )
+    server_api_token: StringProperty(
+        name="API Key",
+        description="Engawa の個人 API キー (jobs:read, jobs:write, outputs:read) / Personal API key for direct submission",
+        default="",
+        subtype="PASSWORD",
+    )
+    server_auto_download: BoolProperty(
+        name="Auto-Download Completed Renders",
+        description="サーバーでの描画が完了したら自動で出力フォルダへ保存します / Automatically save finished outputs to the output folder",
+        default=True,
+    )
 
     def draw(self, context):
         layout = self.layout
         tr = i18n.tr
         layout.prop(self, "language", text=tr("lang_toggle", context))
         layout.prop(self, "auto_gpu", text=tr("settings_auto_gpu", context))
+
+        sbox = layout.box()
+        sbox.label(text=tr("srv_section", context), icon="NETWORK_DRIVE")
+        scol = sbox.column(align=True)
+        scol.prop(self, "server_url", text=tr("srv_url", context))
+        scol.prop(self, "server_api_token", text=tr("srv_token", context))
+        scol.prop(self, "server_auto_download", text=tr("srv_auto_download", context))
+        srow = sbox.row(align=True)
+        srow.operator("brender.server_test", text=tr("srv_test", context), icon="CHECKMARK")
+        srow.operator("brender.server_open_api_keys", text=tr("srv_get_key", context), icon="URL")
 
         box = layout.box()
         state = updater.get_state_snapshot()
