@@ -297,8 +297,27 @@ def restore_essentials(state: dict) -> None:
             pass
 
 
-def check_assets() -> dict:
-    """Report everything that would be missing on a render server."""
+def _library_file_exists(lib) -> bool:
+    return lib.packed_file is not None or os.path.isfile(_abs(lib.filepath))
+
+
+def libraries_to_embed() -> list:
+    """他の .blend からリンクした素材（アセットブラウザの「リンク」など）のうち、ジョブ用ファイルに取り込めるもの。"""
+    libs = []
+    for lib in bpy.data.libraries:
+        if not _library_used_ids(lib):
+            continue
+        if _is_builtin_essentials_library(lib) and _essentials_can_be_localized(lib):
+            continue
+        if _library_file_exists(lib):
+            libs.append(lib)
+    return libs
+
+
+def check_assets(embed_links: bool = True) -> dict:
+    """Report everything that would be missing on a render server.
+
+    embed_links: リンク先の .blend が手元にあれば save_job_copy() が取り込むので、問題として数えない。"""
     unpacked, missing = [], []
     for img in bpy.data.images:
         if img.type in _SKIP_IMAGE_TYPES or img.source not in {"FILE", "SEQUENCE", "MOVIE", "TILED"}:
@@ -311,12 +330,14 @@ def check_assets() -> dict:
     sounds = [s.name for s in bpy.data.sounds if s.packed_file is None]
     libraries = []
     for lib in bpy.data.libraries:
-        if lib.packed_file is not None:
+        if lib.packed_file is not None and not embed_links:
             continue
         if not _library_used_ids(lib):
             continue  # orphan / brush-only library: Blender won't need it on the server
         if _is_builtin_essentials_library(lib) and _essentials_can_be_localized(lib):
             continue  # automatically embedded locally into job.blend by save_job_copy()
+        if embed_links and _library_file_exists(lib):
+            continue  # save_job_copy() がジョブ用ファイルに取り込む
         libraries.append(lib.name)
     caches = [c.name for c in bpy.data.cache_files]
     volumes = [v.name for v in bpy.data.volumes if v.packed_file is None]
@@ -582,18 +603,90 @@ def save_job_copy(context, filepath: str) -> dict:
     The open file is left as it was (packing & localization are undone, the job property removed)."""
     scene = context.scene
     props = scene.brender
-    packed_items = pack_resources() if props.job_pack else []
+    pack = bool(props.job_pack)
+    compress = bool(props.job_compress)
+    packed_items = pack_resources() if pack else []
     essentials_state = localize_essentials(permanent=False)
     try:
-        report = check_assets()
-        manifest = build_manifest(scene, props, report, packed=bool(props.job_pack))
+        embed_links = bool(libraries_to_embed())
+        manifest = build_manifest(scene, props, check_assets(embed_links=True), packed=pack)
         embed(scene, manifest)
-        bpy.ops.wm.save_as_mainfile(filepath=filepath, copy=True, compress=bool(props.job_compress), relative_remap=True)
+        bpy.ops.wm.save_as_mainfile(filepath=filepath, copy=True, compress=compress, relative_remap=True)
+        if embed_links and not _embed_linked_data(filepath, pack=pack, compress=compress):
+            # 取り込めなかったときは、リンクのまま保存し直し、足りない素材として正直に記録する
+            manifest = build_manifest(scene, props, check_assets(embed_links=False), packed=pack)
+            embed(scene, manifest)
+            bpy.ops.wm.save_as_mainfile(filepath=filepath, copy=True, compress=compress, relative_remap=True)
     finally:
         remove(scene)
         restore_essentials(essentials_state)
         restore_packing(packed_items)
     return manifest
+
+
+# 保存したジョブ用ファイルを別の Blender（バックグラウンド）で開き、リンクした素材をファイル内に取り込んで同梱する。
+# 開いているファイルは変えない。リンク先の画像のパスは、取り込むときに Blender がこのファイル基準に直す。
+_EMBED_SCRIPT = r"""
+import bpy, json, sys
+args = sys.argv[sys.argv.index("--") + 1:]
+path, pack, compress = args[0], args[1] == "1", args[2] == "1"
+skip = {"libraries", "window_managers", "workspaces", "screens"}
+
+
+def linked():
+    found = []
+    for name in dir(bpy.data):
+        coll = getattr(bpy.data, name, None)
+        if name not in skip and isinstance(coll, bpy.types.bpy_prop_collection):
+            found += [idb for idb in coll if getattr(idb, "library", None) is not None and getattr(idb, "users", 0) > 0]
+    return found
+
+
+try:
+    bpy.ops.object.make_local(type="ALL")
+except Exception:
+    pass
+for _ in range(5):  # 取り込んだ ID がほかのリンクした ID から使われていると、まだ残ることがある
+    rest = linked()
+    if not rest:
+        break
+    for idb in rest:
+        try:
+            idb.make_local()
+        except Exception:
+            pass
+if pack:
+    try:
+        bpy.ops.file.pack_all()
+    except Exception:
+        pass
+left = sorted({idb.library.name for idb in linked()})
+bpy.ops.wm.save_as_mainfile(filepath=path, compress=compress, relative_remap=True)
+print("BRENDER_EMBED " + json.dumps({"left": left}))
+"""
+
+
+def _embed_linked_data(filepath: str, *, pack: bool, compress: bool) -> bool:
+    import subprocess
+
+    cmd = [
+        bpy.app.binary_path, "-b", "--factory-startup", "--disable-autoexec", filepath,
+        "--python-expr", _EMBED_SCRIPT, "--", filepath, "1" if pack else "0", "1" if compress else "0",
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=1800, creationflags=flags)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"bRender: could not embed linked data: {type(exc).__name__}")
+        return False
+    match = re.search(r"^BRENDER_EMBED (\{.*\})$", result.stdout or "", re.MULTILINE)
+    if result.returncode != 0 or match is None:
+        print(f"bRender: could not embed linked data (exit {result.returncode})")
+        return False
+    left = json.loads(match.group(1)).get("left") or []
+    if left:
+        print(f"bRender: linked data left in the job file: {', '.join(left[:5])}")
+    return not left
 
 
 # ---------------------------------------------------------------------------
@@ -685,7 +778,9 @@ def run_cli() -> None:
         for d in prefs.devices:
             d.use = d.type == gpu
         scene.cycles.device = "GPU"
-    base = os.path.join(out_dir, f"{task['id']}_{task['camera']}")
+    # カメラ名の「#」は Blender がフレーム番号に置き換え、「'」「/」などはファイル名やログの読み取りを壊すので、使える文字だけにする
+    camera = re.sub(r"[^\w.-]+", "_", task["camera"]).strip("._") or "camera"
+    base = os.path.join(out_dir, f"{task['id']}_{camera}")
     if task["type"] == "still":
         scene.render.filepath = base + ".png"
         bpy.ops.render.render(write_still=True)
