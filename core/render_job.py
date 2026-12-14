@@ -298,7 +298,12 @@ def restore_essentials(state: dict) -> None:
 
 
 def _library_file_exists(lib) -> bool:
-    return lib.packed_file is not None or os.path.isfile(_abs(lib.filepath))
+    # is_archive: 素材ライブラリの「パック」で取り込んだもの（Blender 5.x）。中身はこのファイル内にある
+    return (
+        lib.packed_file is not None
+        or getattr(lib, "is_archive", False)
+        or os.path.isfile(_abs(lib.filepath))
+    )
 
 
 def libraries_to_embed() -> list:
